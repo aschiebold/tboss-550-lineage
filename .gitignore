@@ -1,0 +1,18 @@
+# OS images, backups, and APKs (never commit copyrighted or huge blobs)
+*.img
+*.img.xz
+*.img.gz
+*.bin
+*.apk
+*.tar
+*.zip
+backups/
+raw_mtk/
+gsi/
+
+# Build artifacts
+build/
+*.o
+.DS_Store
+__pycache__/
+*.pyc

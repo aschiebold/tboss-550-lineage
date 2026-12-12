@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>T-Boss 550 Raw Telemetry (SELECT *)</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #0b0e14; color: #e6edf3;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    padding: 10px 14px; font-size: 14px; overflow-x: hidden;
+  }
+  header {
+    display: flex; justify-content: space-between; align-items: center;
+    border-bottom: 1px solid #263042; padding-bottom: 6px; margin-bottom: 10px;
+  }
+  header h1 { font-size: 18px; color: #58a6ff; letter-spacing: 0.5px; }
+  .pill {
+    padding: 3px 10px; border-radius: 12px; font-size: 12px; font-weight: bold;
+    background: #1f2937; color: #9ca3af;
+  }
+  .pill.ok { background: #143d2b; color: #3fb950; }
+  .pill.wait { background: #3b2e13; color: #d29922; }
+  .cambtn {
+    background: #1f6feb; color: #fff; border: none; border-radius: 10px;
+    padding: 5px 14px; font-family: inherit; font-size: 13px; font-weight: bold;
+    cursor: pointer; margin-right: 8px;
+  }
+  .cambtn:active { background: #388bfd; }
+  .grid {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
+    margin-bottom: 10px;
+  }
+  .card {
+    background: #131922; border: 1px solid #242e3d; border-radius: 8px;
+    padding: 8px 10px;
+  }
+  .lbl { font-size: 11px; color: #8b949e; text-transform: uppercase; }
+  .val { font-size: 22px; font-weight: 700; color: #f0f6fc; margin-top: 2px; }
+  .raw { font-size: 11px; color: #6e7681; margin-top: 2px; }
+  .warn { border-color: #f85149; background: #2a1215; }
+  .warn .val { color: #ff7b72; }
+  .on { border-color: #3fb950; background: #10261b; }
+  .on .val { color: #56d364; }
+  .rawbox {
+    background: #131922; border: 1px solid #242e3d; border-radius: 8px;
+    padding: 8px 10px; margin-bottom: 8px;
+  }
+  .bytes {
+    display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px;
+  }
+  .bcell {
+    background: #0b0e14; border: 1px solid #2d384a; border-radius: 4px;
+    padding: 3px 6px; text-align: center; min-width: 50px;
+  }
+  .bcell .idx { font-size: 10px; color: #6e7681; }
+  .bcell .hex { font-size: 13px; color: #79c0ff; font-weight: bold; }
+  .bcell .dec { font-size: 10px; color: #8b949e; }
+  .frames {
+    font-size: 12px; color: #a5d6ff; max-height: 90px; overflow-y: auto;
+    white-space: pre; line-height: 1.4; margin-top: 4px;
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>T-BOSS 550 &mdash; SELECT * RAW TELEMETRY</h1>
+  <div>
+    <button class="cambtn" onclick="fetch('/api/camera')">CAMERAS</button>
+    <span id="port" class="pill wait">SCANNING UART...</span>
+    <span id="rx" class="pill">RX: 0 frames</span>
+  </div>
+</header>
+
+<div class="grid" id="cards"></div>
+
+<div class="rawbox">
+  <div class="lbl">LATEST 2E 09 11 PAYLOAD BYTES (d[0]..d[16])</div>
+  <div class="bytes" id="bytes"></div>
+</div>
+
+<div class="rawbox">
+  <div class="lbl">ALL FRAME TYPES SEEN ON BUS (RAW HEX)</div>
+  <div class="frames" id="frames">Waiting for UART data...</div>
+</div>
+
+<script>
+const gearName = v => ({72:'H (High)',76:'L (Low)',78:'N (Neutral)',80:'P (Park)',82:'R (Reverse)'}[v] || (v ? '0x'+v.toString(16) : '--'));
+const driveStr = (f, r) => `F=${f} R=${r}`;
+
+function render(j) {
+  const portEl = document.getElementById('port');
+  portEl.textContent = j.port ? `${j.port} @ ${j.baud}` : 'SCANNING UART...';
+  portEl.className = 'pill ' + (j.frames > 0 ? 'ok' : 'wait');
+  document.getElementById('rx').textContent = `RX: ${j.frames} (${j.raw_bytes} B)`;
+
+  const d = j.d || new Array(17).fill(0);
+  const dw = d[0];
+  const fDrive = d[1] & 0x0f;
+  const rDrive = (d[1] >> 4) & 0x0f;
+  const warnLed = d[2];
+  const spn = d[3] | (d[4] << 8) | ((d[5] >> 5) << 16);
+  const fmi = d[5] & 0x1f;
+  const waterC = d[6];
+  const waterF = Math.round(waterC * 1.8 + 32);
+  const oilVal = d[7];
+  const flags = d[8];
+  const lowBeam = flags & 1;
+  const highBeam = (flags >> 1) & 1;
+  const turnL = (flags >> 2) & 1;
+  const turnR = (flags >> 3) & 1;
+  const oilWarn = (flags >> 4) & 1;
+  const oilAdValid = (flags >> 5) & 1;
+  const distKm = d[9] | (d[10] << 8) | (d[11] << 16);
+  const distMi = distKm === 0xffffff ? '--' : (distKm * 0.62137).toFixed(1);
+  const tps = d[12];
+  const spdRaw = d[13];
+  const spdKph = (spdRaw === 255 || spdRaw < tps) ? '--' : (spdRaw - tps);
+  const spdMph = spdKph === '--' ? '--' : Math.round(spdKph * 0.62137);
+  const rpmRaw = d[14];
+  const rpm = rpmRaw === 255 ? '--' : (rpmRaw * 41);
+  const batRaw = d[15];
+  const batV = (batRaw * 0.1).toFixed(1);
+  const oilAd = d[16];
+
+  const items = [
+    { lbl: 'RPM', val: rpm, raw: `raw=${rpmRaw} (x41)` },
+    { lbl: 'Speed', val: `${spdMph} MPH`, raw: `${spdKph} KPH | raw=${spdRaw} TPS=${tps}` },
+    { lbl: 'Gear (Dw)', val: gearName(dw), raw: `raw=${dw} (0x${dw.toString(16)})` },
+    { lbl: 'Battery', val: `${batV} V`, raw: `BatV_AD=${batRaw}`, cls: (batRaw > 0 && batRaw < 121) ? 'warn' : '' },
+    { lbl: 'Coolant Temp', val: `${waterF} °F`, raw: `${waterC} °C | raw=${waterC}`, cls: waterC >= 116 ? 'warn' : '' },
+    { lbl: 'Fuel / OilVal', val: `${oilVal}%`, raw: `OilV_AD=${oilAd} valid=${oilAdValid}` },
+    { lbl: 'Drive Mode', val: driveStr(fDrive, rDrive), raw: `byte1=0x${d[1].toString(16).padStart(2,'0')}` },
+    { lbl: 'Odometer', val: `${distMi} MI`, raw: `${distKm === 0xffffff ? '--' : distKm} KM | raw=${distKm}` },
+    { lbl: 'TPS', val: tps, raw: `d[12]=0x${tps.toString(16).padStart(2,'0')}` },
+    { lbl: 'Lights', val: `LO:${lowBeam} HI:${highBeam}`, raw: `L:${turnL} R:${turnR} b8=0x${flags.toString(16).padStart(2,'0')}`, cls: (lowBeam||highBeam) ? 'on' : '' },
+    { lbl: 'Warnings', val: `OIL:${oilWarn} MIL:${warnLed}`, raw: `WarnLed=${warnLed} OilWarn=${oilWarn}`, cls: (oilWarn||warnLed===64) ? 'warn' : '' },
+    { lbl: 'Fault (J1939)', val: `SPN ${spn}`, raw: `FMI=${fmi} (d3..5=${d[3]},${d[4]},${d[5]})`, cls: (spn>0 && spn!==0x7ffff) ? 'warn' : '' },
+  ];
+
+  document.getElementById('cards').innerHTML = items.map(it =>
+    `<div class="card ${it.cls||''}"><div class="lbl">${it.lbl}</div><div class="val">${it.val}</div><div class="raw">${it.raw}</div></div>`
+  ).join('');
+
+  document.getElementById('bytes').innerHTML = d.map((v, i) =>
+    `<div class="bcell"><div class="idx">d[${i}]</div><div class="hex">${v.toString(16).toUpperCase().padStart(2,'0')}</div><div class="dec">${v}</div></div>`
+  ).join('');
+
+  document.getElementById('frames').textContent = j.last_hex || 'No frames received yet (turn UTV key ON / engine running)';
+}
+
+async function poll() {
+  try {
+    const r = await fetch('/api/data', { cache: 'no-store' });
+    if (r.ok) render(await r.json());
+  } catch (e) {}
+  setTimeout(poll, 150);
+}
+poll();
+</script>
+</body>
+</html>
