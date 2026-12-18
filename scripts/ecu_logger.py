@@ -68,6 +68,7 @@ class OBDLink:
         self.cmd("ATL0", 0.4)
         self.cmd("ATH0", 0.4)
         self.cmd("ATS1", 0.4)
+        self.cmd("ATST 10", 0.4)
         self.cmd("ATSP5", 0.4)
         r = self.cmd("0100", 4.0)
         if "41 00" not in r:
@@ -216,80 +217,99 @@ def main():
             row["timestamp"] = datetime.datetime.now().isoformat(timespec="milliseconds")
             row["elapsed_s"] = round(elapsed, 2)
 
-            # Fast live PIDs (every cycle)
-            b = obd.query_pid("0C")
-            if b and len(b) >= 2:
-                row["rpm"] = round(((b[0] << 8) | b[1]) / 4.0, 1)
-
-            b = obd.query_pid("11")
-            if b:
-                row["tps_pct"] = round(b[0] * 100.0 / 255.0, 1)
-
-            b = obd.query_pid("04")
-            if b:
-                row["load_pct"] = round(b[0] * 100.0 / 255.0, 1)
-
-            b = obd.query_pid("0B")
-            if b:
-                row["map_kpa"] = b[0]
-
-            b = obd.query_pid("0E")
-            if b:
-                row["timing_deg"] = round(b[0] / 2.0 - 64.0, 1)
-
-            b = obd.query_pid("06")
-            if b:
-                row["stft_pct"] = round((b[0] - 128) * 100.0 / 128.0, 1)
-
-            b = obd.query_pid("07")
-            if b:
-                row["ltft_pct"] = round((b[0] - 128) * 100.0 / 128.0, 1)
-
-            b = obd.query_pid("14")
-            if b:
-                row["o2_1_v"] = round(b[0] * 0.005, 3)
-
-            b = obd.query_pid("0D")
-            if b:
-                row["speed_mph"] = round(b[0] * 0.621371, 1)
-
-            b = obd.query_pid("05")
-            if b:
-                c = b[0] - 40
-                row["coolant_c"] = c
-                row["coolant_f"] = round(c * 1.8 + 32.0, 1)
-
-            b = obd.query_pid("0F")
-            if b:
-                c = b[0] - 40
-                row["iat_c"] = c
-                row["iat_f"] = round(c * 1.8 + 32.0, 1)
-
-            row["volts"] = obd.read_voltage()
-
-            # Slower PIDs (every 10th sample to keep sample rate snappy)
-            if sample % 10 == 0:
-                b = obd.query_pid("03")
-                if b:
-                    row["fuel_sys"] = fuel_status_str(b[0])
-                b = obd.query_pid("15")
-                if b:
-                    row["o2_2_v"] = round(b[0] * 0.005, 3)
-                b = obd.query_pid("1F")
+            try:
+                # Fast live PIDs (every cycle)
+                b = obd.query_pid("0C")
                 if b and len(b) >= 2:
-                    row["runtime_s"] = (b[0] << 8) | b[1]
-                b = obd.query_pid("2F")
+                    row["rpm"] = round(((b[0] << 8) | b[1]) / 4.0, 1)
+
+                b = obd.query_pid("11")
                 if b:
-                    fuel_pct = round(b[0] * 100.0 / 255.0, 1)
-                b = obd.query_pid("33")
+                    row["tps_pct"] = round(b[0] * 100.0 / 255.0, 1)
+
+                b = obd.query_pid("04")
                 if b:
-                    baro_kpa = b[0]
-                b = obd.query_pid("7F")
-                if b and len(b) >= 5:
-                    secs = (b[1] << 24) | (b[2] << 16) | (b[3] << 8) | b[4]
-                    eng_hours = round(secs / 3600.0, 2)
-                if sample > 0 and sample % 30 == 0:
-                    dtcs_str = ",".join(sorted(set(obd.read_dtcs("03") + obd.read_dtcs("07"))))
+                    row["load_pct"] = round(b[0] * 100.0 / 255.0, 1)
+
+                b = obd.query_pid("0B")
+                if b:
+                    row["map_kpa"] = b[0]
+
+                b = obd.query_pid("0E")
+                if b:
+                    row["timing_deg"] = round(b[0] / 2.0 - 64.0, 1)
+
+                b = obd.query_pid("06")
+                if b:
+                    row["stft_pct"] = round((b[0] - 128) * 100.0 / 128.0, 1)
+
+                b = obd.query_pid("07")
+                if b:
+                    row["ltft_pct"] = round((b[0] - 128) * 100.0 / 128.0, 1)
+
+                b = obd.query_pid("14")
+                if b:
+                    row["o2_1_v"] = round(b[0] * 0.005, 3)
+
+                b = obd.query_pid("0D")
+                if b:
+                    row["speed_mph"] = round(b[0] * 0.621371, 1)
+
+                b = obd.query_pid("05")
+                if b:
+                    c = b[0] - 40
+                    row["coolant_c"] = c
+                    row["coolant_f"] = round(c * 1.8 + 32.0, 1)
+
+                b = obd.query_pid("0F")
+                if b:
+                    c = b[0] - 40
+                    row["iat_c"] = c
+                    row["iat_f"] = round(c * 1.8 + 32.0, 1)
+
+                row["volts"] = obd.read_voltage()
+
+                # Slower PIDs (every 10th sample to keep sample rate snappy)
+                if sample % 10 == 0:
+                    b = obd.query_pid("03")
+                    if b:
+                        row["fuel_sys"] = fuel_status_str(b[0])
+                    b = obd.query_pid("15")
+                    if b:
+                        row["o2_2_v"] = round(b[0] * 0.005, 3)
+                    b = obd.query_pid("1F")
+                    if b and len(b) >= 2:
+                        row["runtime_s"] = (b[0] << 8) | b[1]
+                    b = obd.query_pid("2F")
+                    if b:
+                        fuel_pct = round(b[0] * 100.0 / 255.0, 1)
+                    b = obd.query_pid("33")
+                    if b:
+                        baro_kpa = b[0]
+                    b = obd.query_pid("7F")
+                    if b and len(b) >= 5:
+                        secs = (b[1] << 24) | (b[2] << 16) | (b[3] << 8) | b[4]
+                        eng_hours = round(secs / 3600.0, 2)
+                    if sample > 0 and sample % 30 == 0:
+                        dtcs_str = ",".join(sorted(set(obd.read_dtcs("03") + obd.read_dtcs("07"))))
+            except (OSError, RuntimeError) as exc:
+                row["flags"] = "USB_DISCONNECT_RECONNECT"
+                all_flags.add("USB_DISCONNECT_RECONNECT")
+                w.writerow(row)
+                f.flush()
+                print(f"[{elapsed:6.1f}s] !! USB/OBD drop ({exc}) — auto-reconnecting...")
+                obd.close()
+                while not stop:
+                    time.sleep(0.5)
+                    try:
+                        port = args.port or auto_detect_port()
+                        obd = OBDLink(port, args.baud)
+                        obd.init_kwp()
+                        print(f"[{time.time() - t_start:6.1f}s] ++ Reconnected to {port}!")
+                        break
+                    except Exception:
+                        pass
+                continue
 
             row["baro_kpa"] = baro_kpa
             row["fuel_pct"] = fuel_pct
