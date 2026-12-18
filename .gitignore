@@ -10,8 +10,10 @@ backups/
 raw_mtk/
 gsi/
 
-# Build artifacts
+# Build artifacts & ride logs
 build/
+logs/
+*.csv
 *.o
 .DS_Store
 __pycache__/
