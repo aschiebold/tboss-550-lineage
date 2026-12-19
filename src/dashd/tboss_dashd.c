@@ -318,11 +318,11 @@ static void poll_bezel_keys(i32 tfd) {
     if (SC(SYS_ioctl, tfd, 0x753UL, ext, 0, 0, 0) < 0) return;
     if (ext[0] == 1 && prev_down == 0 && ext[1] > 1024) {
         i32 y = ext[2];
-        if (y < 75)        run_sh("input keyevent 26 >/dev/null 2>&1 &"); // Power
-        else if (y < 170)  run_sh("input keyevent 3  >/dev/null 2>&1 &"); // Home
-        else if (y < 265)  run_sh("input keyevent 4  >/dev/null 2>&1 &"); // Back
-        else if (y < 360)  run_sh("input keyevent 24 >/dev/null 2>&1 &"); // Vol+
-        else if (y < 480)  run_sh("input keyevent 25 >/dev/null 2>&1 &"); // Vol-
+        if (y < 75)        run_sh("/data/adb/dash/adb_exec 'input keyevent 26' >/dev/null 2>&1 &"); // Power
+        else if (y < 170)  run_sh("/data/adb/dash/adb_exec 'input keyevent 3'  >/dev/null 2>&1 &"); // Home
+        else if (y < 265)  run_sh("/data/adb/dash/adb_exec 'input keyevent 4'  >/dev/null 2>&1 &"); // Back
+        else if (y < 360)  run_sh("/data/adb/dash/adb_exec 'input keyevent 24' >/dev/null 2>&1 &"); // Vol+
+        else if (y < 480)  run_sh("/data/adb/dash/adb_exec 'input keyevent 25' >/dev/null 2>&1 &"); // Vol-
     }
     prev_down = ext[0];
 }
