@@ -3,7 +3,11 @@
 Open-source, zero-bloatware Android 10 (**LineageOS 17.1**) conversion for the **Massimo T-Boss 550 UTV** Android head unit (`825X_Pro` / AutoChips-MediaTek `AC8257V/WAB`), complete with:
 
 - **Clean LineageOS 17.1 (Android 10)** — 100% hands-free cold boot, no stock bloatware, no Google services required
-- **Live CAN / MCU Vehicle Telemetry Dashboard** — freestanding ~30 KB AArch64 daemon (`tboss_dashd`) + local web UI (`http://127.0.0.1:8080`) reading live RPM, Speed, Gear, 2WD/4WD/Diff Mode, Coolant Temp, Fuel %, Battery Voltage, Odometer, Lamps, and J1939 Fault Codes straight from the UTV's MCU UART (`/dev/ttyS2` @ `38400` baud)
+- **Live CAN + Bluetooth OBD2 Dual-Bus Dashboard** — freestanding AArch64 daemons (`tboss_dashd` + `tboss_obdd`) + local web UI (`http://127.0.0.1:8080`) merging:
+  - **Dash CAN (`/dev/ttyS2` @ `38400` baud):** Gear (`R/N/H/L`), 2WD/4WD/Diff Mode, Speed, Odometer, Fuel %, Battery Voltage, Lamps, J1939 Faults
+  - **Delphi MT05 / `LH500` ECU (Bluetooth SPP OBD2 via ISO 14230-4 KWP2000):** 0.25-RPM precision RPM, real live TPS %, Engine Load, MAP & Baro kPa, Ignition Timing Advance, Short/Long-Term Fuel Trims (`STFT`/`LTFT`), O2 Voltage, Coolant & Intake Air Temp, Total Engine Hours, and OBD2 DTCs
+  - **1-Tap On-Device Trail Logging (`REC LOG` / `● STOP`):** Saves timestamped CSV logs directly to `/sdcard/Download/tboss_log_*.csv` (downloadable over Wi-Fi at `http://<utv-ip>:8081/api/log/latest`)
+- **Laptop USB OBD2 Logger** — zero-dependency Python 3 script ([scripts/ecu_logger.py](scripts/ecu_logger.py)) with live anomaly flagging and auto-reconnect for USB OBDLink/ELM327 adapters
 - **Front & Rear AHD Cameras Working** — unlocks the secondary `ARM2` RTOS core so the `TP2854` 4-channel AHD-to-MIPI decoder (`Camera ID 9` & `Camera ID 11`) works natively, with a **1-tap `CAMERAS` button** on the dashboard
 - **1:1 Touchscreen Calibration** — fixes the X-axis mirror via `/proc/forfan_touch_ctrl` (`ioctl 0x752`) automatically on every boot
 - **Fixed Audio** — strips proprietary AutoChips XML stream tags so Android 10 `audioserver` runs cleanly
@@ -126,10 +130,12 @@ This script will:
 4. Set timezone, `pool.ntp.org`, sync current UTC time, and write it to the hardware RTC (`hwclock -w`)
 5. Run `/data/adb/tboss_boot.sh` live — immediately calibrating the touchscreen, unlocking `ARM2` so both cameras (`Camera ID 9` & `11`) come online, starting `tboss_dashd`, and popping open `http://127.0.0.1:8080` on the screen!
 
-### Pinning the Dashboard to the Home Screen
+### Pinning the Dashboard & Adding Bluetooth OBD2 (Optional)
 1. On the display, open the **Browser** app and navigate to `http://127.0.0.1:8080` (already opened by `deploy_device.sh`).
 2. Tap the **3-dot menu → Add to Home screen** to create a **T-Boss Dash** icon next to OsmAnd~.
-3. Tap the blue **`CAMERAS`** button in the top-right of the dashboard anytime to launch the front/rear camera view (`com.ts.zkcamera/.CameraActivity`).
+3. Tap the blue **`CAMERAS`** button in the top-right anytime to launch the front/rear camera view (`com.ts.zkcamera/.CameraActivity`).
+4. **Bluetooth OBD2 (Delphi ECU):** Plug a Delphi 6-pin → OBD2 adapter + Classic Bluetooth SPP ELM327 adapter (e.g., Veepeak) into the UTV diagnostic port, pair it in LineageOS **Settings → Connected devices → Pair new device**, and pass its MAC address via `BT_OBD_MAC=XX:XX:XX:XX:XX:XX ./scripts/deploy_device.sh`. On every cold boot, `tboss_boot.sh` uses `adb_exec` to launch `tboss_obdd` cleanly in `u:r:shell:s0` and auto-connects to the adapter.
+5. **On-Device Trail Logging:** Tap **`REC LOG`** on the dashboard to record live Delphi ECU CSVs to `/sdcard/Download/tboss_log_*.csv` (download the latest over Wi-Fi at `http://<utv-ip>:8081/api/log/latest`), or log directly from a laptop via USB OBD2 with `python3 scripts/ecu_logger.py`.
 
 ---
 

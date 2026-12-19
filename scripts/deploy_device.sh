@@ -3,38 +3,47 @@
 # Run with USB ADB connected after first boot into LineageOS 17.1.
 #
 # Usage:
-#   TIMEZONE=America/Chicago ./scripts/deploy_device.sh [path/to/OsmAnd.apk]
+#   TIMEZONE=America/Chicago BT_OBD_MAC=66:1E:87:04:34:D2 ./scripts/deploy_device.sh [path/to/OsmAnd.apk]
 
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TIMEZONE="${TIMEZONE:-America/Chicago}"
+BT_OBD_MAC="${BT_OBD_MAC:-}"
 OSMAND_APK="${1:-}"
 BUILD_DIR="$REPO_ROOT/build"
 
 mkdir -p "$BUILD_DIR"
 
-echo "==> [1/5] Building freestanding AArch64 binaries (touch_cal, tboss_dashd)..."
+echo "==> [1/5] Building freestanding AArch64 binaries (touch_cal, tboss_dashd, tboss_obdd, adb_exec)..."
 python3 "$REPO_ROOT/scripts/build_elf.py" "$REPO_ROOT/src/touch_cal/touch_cal.c" "$BUILD_DIR/touch_cal"
-python3 "$REPO_ROOT/scripts/build_elf.py" "$REPO_ROOT/src/dashd/tboss_dashd.c" "$BUILD_DIR/tboss_dashd"
+python3 "$REPO_ROOT/scripts/build_elf.py" "$REPO_ROOT/src/dashd/tboss_dashd.c"   "$BUILD_DIR/tboss_dashd"
+python3 "$REPO_ROOT/scripts/build_elf.py" "$REPO_ROOT/src/obdd/tboss_obdd.c"     "$BUILD_DIR/tboss_obdd"
+python3 "$REPO_ROOT/scripts/build_elf.py" "$REPO_ROOT/src/obdd/adb_exec.c"       "$BUILD_DIR/adb_exec"
 
 echo "==> [2/5] Waiting for ADB device..."
 adb wait-for-device
 
-echo "==> [3/5] Pushing touch_cal, tboss_dashd, index.html, and tboss_boot.sh..."
+echo "==> [3/5] Pushing binaries, index.html, and tboss_boot.sh..."
 adb shell "su 0 mkdir -p /data/adb/dash"
-adb push "$BUILD_DIR/touch_cal"           /data/local/tmp/touch_cal
-adb push "$BUILD_DIR/tboss_dashd"         /data/local/tmp/tboss_dashd
-adb push "$REPO_ROOT/src/dashd/index.html" /data/local/tmp/index.html
+adb push "$BUILD_DIR/touch_cal"             /data/local/tmp/touch_cal
+adb push "$BUILD_DIR/tboss_dashd"           /data/local/tmp/tboss_dashd
+adb push "$BUILD_DIR/tboss_obdd"            /data/local/tmp/tboss_obdd
+adb push "$BUILD_DIR/adb_exec"              /data/local/tmp/adb_exec
+adb push "$REPO_ROOT/src/dashd/index.html"  /data/local/tmp/index.html
 adb push "$REPO_ROOT/scripts/tboss_boot.sh" /data/local/tmp/tboss_boot.sh
 
 adb shell "su 0 sh -c '
-  killall tboss_dashd 2>/dev/null || true
+  killall tboss_dashd tboss_obdd 2>/dev/null || true
   mv /data/local/tmp/touch_cal     /data/adb/touch_cal
   mv /data/local/tmp/tboss_dashd   /data/adb/dash/tboss_dashd
+  mv /data/local/tmp/adb_exec      /data/adb/dash/adb_exec
   mv /data/local/tmp/index.html    /data/adb/dash/index.html
   mv /data/local/tmp/tboss_boot.sh /data/adb/tboss_boot.sh
-  chmod 755 /data/adb/touch_cal /data/adb/dash/tboss_dashd /data/adb/tboss_boot.sh
+  if [ -n \"$BT_OBD_MAC\" ]; then
+    sed -i \"s/66:1E:87:04:34:D2/$BT_OBD_MAC/g\" /data/adb/tboss_boot.sh
+  fi
+  chmod 755 /data/adb/touch_cal /data/adb/dash/tboss_dashd /data/adb/dash/adb_exec /data/adb/tboss_boot.sh /data/local/tmp/tboss_obdd
   chmod 644 /data/adb/dash/index.html
 '"
 
