@@ -134,8 +134,12 @@ static void launch_camera(void) {
     run_sh("am start -n com.ts.zkcamera/.CameraActivity >/dev/null 2>&1 &");
 }
 
+static void launch_reverse_camera(void) {
+    run_sh("(am start -n com.ts.zkcamera/.CameraActivity -a com.ts.zkcamera.START_BACKCAR; sleep 0.3; am broadcast -a com.ts.zkcamera.START_BACKCAR) >/dev/null 2>&1 &");
+}
+
 static void close_camera(void) {
-    run_sh("am force-stop com.ts.zkcamera >/dev/null 2>&1 &");
+    run_sh("(am broadcast -a com.ts.zkcamera.STOP_BACKCAR; am force-stop com.ts.zkcamera) >/dev/null 2>&1 &");
 }
 
 static int g_rev_cam_open = 0;
@@ -148,7 +152,7 @@ static void check_reverse_gear(u8 gear) {
         if (g_rev_on_cnt < 10) g_rev_on_cnt++;
         if (g_rev_on_cnt == 2 && !g_rev_cam_open) {
             g_rev_cam_open = 1;
-            launch_camera();
+            launch_reverse_camera();
         }
     } else {
         g_rev_on_cnt = 0;
