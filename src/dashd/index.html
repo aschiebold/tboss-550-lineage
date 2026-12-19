@@ -28,6 +28,12 @@
     cursor: pointer; margin-right: 8px;
   }
   .cambtn:active { background: #388bfd; }
+  .logbtn {
+    background: #21262d; color: #e6edf3; border: 1px solid #30363d; border-radius: 10px;
+    padding: 5px 14px; font-family: inherit; font-size: 13px; font-weight: bold;
+    cursor: pointer; margin-right: 8px;
+  }
+  .logbtn.rec { background: #da3633; color: #fff; border-color: #f85149; }
   .grid {
     display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
     margin-bottom: 10px;
@@ -67,6 +73,7 @@
 <header>
   <h1>T-BOSS 550 &mdash; SELECT * RAW TELEMETRY</h1>
   <div>
+    <button id="logbtn" class="logbtn" onclick="toggleLog()">REC LOG</button>
     <button class="cambtn" onclick="fetch('/api/camera')">CAMERAS</button>
     <span id="obd" class="pill wait">OBD: WAIT</span>
     <span id="port" class="pill wait">SCANNING UART...</span>
@@ -106,6 +113,15 @@ function render() {
   const obdEl = document.getElementById('obd');
   obdEl.textContent = o.connected ? `OBD: ${o.status}` : `OBD: ${o.status || 'OFFLINE'}`;
   obdEl.className = 'pill ' + (o.connected ? 'ok' : 'wait');
+
+  const logBtn = document.getElementById('logbtn');
+  if (o.logging) {
+    logBtn.textContent = `● STOP (${o.log_rows||0})`;
+    logBtn.className = 'logbtn rec';
+  } else {
+    logBtn.textContent = o.log_file ? `REC LOG (saved ${o.log_rows||0})` : 'REC LOG';
+    logBtn.className = 'logbtn';
+  }
 
   const d = j.d || new Array(17).fill(0);
   const dw = d[0];
@@ -174,6 +190,14 @@ function render() {
   ).join('');
 
   document.getElementById('frames').textContent = j.last_hex || 'No frames received yet (turn UTV key ON / engine running)';
+}
+
+async function toggleLog() {
+  const act = lastObd.logging ? 'stop' : 'start';
+  try {
+    const r = await fetch(`http://${location.hostname}:8081/api/log/${act}`, { cache: 'no-store' });
+    if (r.ok) { lastObd = await r.json(); render(); }
+  } catch (e) {}
 }
 
 async function pollCan() {

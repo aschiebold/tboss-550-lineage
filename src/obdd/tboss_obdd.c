@@ -33,6 +33,7 @@ static i64 sc7(u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, u64 n) {
 #define SYS_ppoll   73
 #define SYS_exit_g  94
 #define SYS_nanoslp 101
+#define SYS_clock_gettime 113
 #define SYS_socket  198
 #define SYS_bind    200
 #define SYS_listen  201
@@ -44,7 +45,9 @@ static i64 sc7(u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, u64 n) {
 #define SOCK_STREAM  1
 #define SOL_SOCKET   1
 #define SO_REUSEADDR 2
+#define O_RDONLY     0
 #define O_RDWR       2
+#define O_CREAT_TR   01101 /* O_WRONLY | O_CREAT | O_TRUNC */
 #define PROT_READ    1
 #define MAP_PRIVATE  2
 
@@ -128,6 +131,13 @@ static i32 g_eng_sec = -1;
 static i32 g_volts_x10 = -1;
 static i32 g_dtc_cnt = 0;
 
+/* On-device CSV ride logger state */
+static i32 g_log_fd = -1;
+static u64 g_log_rows = 0;
+static u64 g_log_t0_ms = 0;
+static char g_log_path[96];
+static char g_log_name[48];
+
 static u8 g_rbuf[4096];
 static char g_out[4096];
 static i32 g_sfd = -1;
@@ -157,6 +167,114 @@ static void sleep_ms(u64 ms) {
     SC(SYS_nanoslp, ts, 0, 0, 0, 0, 0);
 }
 
+static u64 now_ms(void) {
+    u64 ts[2] = { 0, 0 };
+    SC(SYS_clock_gettime, 0, ts, 0, 0, 0, 0); /* CLOCK_REALTIME */
+    return ts[0] * 1000UL + ts[1] / 1000000UL;
+}
+
+/* Append fixed-point value v/scale with `dec` decimal places (dec=1,2,3) */
+static int app_fx(char *dst, int p, i64 v, i64 scale, int dec) {
+    if (v < 0) { dst[p++] = '-'; v = -v; }
+    i64 whole = v / scale;
+    i64 frac = v % scale;
+    p = app_i64(dst, p, whole);
+    dst[p++] = '.';
+    for (int d = dec - 1; d >= 0; d--) {
+        i64 div = 1;
+        for (int k = 0; k < d; k++) div *= 10;
+        dst[p++] = '0' + (char)((frac / div) % 10);
+    }
+    return p;
+}
+
+static void log_start(void) {
+    if (g_log_fd >= 0) return;
+    u64 ms = now_ms();
+    u64 sec = ms / 1000UL;
+    int p = 0;
+    p = app_str(g_log_name, p, "tboss_log_");
+    p = app_i64(g_log_name, p, (i64)sec);
+    p = app_str(g_log_name, p, ".csv");
+    g_log_name[p] = 0;
+
+    p = 0;
+    p = app_str(g_log_path, p, "/sdcard/Download/");
+    p = app_str(g_log_path, p, g_log_name);
+    g_log_path[p] = 0;
+
+    g_log_fd = (i32)SC(SYS_openat, -100, g_log_path, O_CREAT_TR, 0664, 0, 0);
+    if (g_log_fd >= 0) {
+        const char *hdr = "epoch_s,elapsed_s,rpm,tps_pct,load_pct,map_kpa,baro_kpa,timing_deg,stft_pct,ltft_pct,o2_1_v,coolant_f,iat_f,fuel_pct,speed_mph,fuel_sys,runtime_s,eng_hours,obd_v,dtc_cnt\n";
+        u64 hl = 0; while (hdr[hl]) hl++;
+        SC(SYS_write, g_log_fd, hdr, hl, 0, 0, 0);
+        g_log_rows = 0;
+        g_log_t0_ms = ms;
+    }
+}
+
+static void log_stop(void) {
+    if (g_log_fd >= 0) {
+        SC(SYS_close, g_log_fd, 0, 0, 0, 0, 0);
+        g_log_fd = -1;
+    }
+}
+
+static void log_write_row(void) {
+    if (g_log_fd < 0) return;
+    u64 ms = now_ms();
+    i64 el_d10 = (i64)((ms >= g_log_t0_ms ? (ms - g_log_t0_ms) : 0) / 100UL);
+    char ln[320];
+    int p = 0;
+    p = app_i64(ln, p, (i64)(ms / 1000UL)); ln[p++] = ',';
+    p = app_fx(ln, p, el_d10, 10, 1); ln[p++] = ',';
+    if (g_rpm_x4 >= 0) p = app_fx(ln, p, (i64)g_rpm_x4 * 10 / 4, 10, 1);
+    ln[p++] = ',';
+    if (g_tps_raw >= 0) p = app_fx(ln, p, (i64)g_tps_raw * 1000 / 255, 10, 1);
+    ln[p++] = ',';
+    if (g_load_raw >= 0) p = app_fx(ln, p, (i64)g_load_raw * 1000 / 255, 10, 1);
+    ln[p++] = ',';
+    if (g_map_kpa >= 0) p = app_i64(ln, p, g_map_kpa);
+    ln[p++] = ',';
+    if (g_baro_kpa >= 0) p = app_i64(ln, p, g_baro_kpa);
+    ln[p++] = ',';
+    if (g_timing_raw >= 0) p = app_fx(ln, p, (i64)g_timing_raw * 5 - 640, 10, 1);
+    ln[p++] = ',';
+    if (g_stft_raw >= 0) p = app_fx(ln, p, ((i64)g_stft_raw - 128) * 1000 / 128, 10, 1);
+    ln[p++] = ',';
+    if (g_ltft_raw >= 0) p = app_fx(ln, p, ((i64)g_ltft_raw - 128) * 1000 / 128, 10, 1);
+    ln[p++] = ',';
+    if (g_o2_1_raw >= 0) p = app_fx(ln, p, (i64)g_o2_1_raw * 5, 1000, 3);
+    ln[p++] = ',';
+    if (g_ect_raw >= 0) p = app_fx(ln, p, ((i64)g_ect_raw - 40) * 18 + 320, 10, 1);
+    ln[p++] = ',';
+    if (g_iat_raw >= 0) p = app_fx(ln, p, ((i64)g_iat_raw - 40) * 18 + 320, 10, 1);
+    ln[p++] = ',';
+    if (g_fuel_raw >= 0) p = app_fx(ln, p, (i64)g_fuel_raw * 1000 / 255, 10, 1);
+    ln[p++] = ',';
+    if (g_speed_kph >= 0) p = app_fx(ln, p, (i64)g_speed_kph * 621 / 100, 10, 1);
+    ln[p++] = ',';
+    if (g_fuel_sys >= 0) p = app_i64(ln, p, g_fuel_sys);
+    ln[p++] = ',';
+    if (g_runtime_s >= 0) p = app_i64(ln, p, g_runtime_s);
+    ln[p++] = ',';
+    if (g_eng_sec >= 0) p = app_fx(ln, p, (i64)g_eng_sec * 100 / 3600, 100, 2);
+    ln[p++] = ',';
+    if (g_volts_x10 > 0) p = app_fx(ln, p, g_volts_x10, 10, 1);
+    ln[p++] = ',';
+    p = app_i64(ln, p, g_dtc_cnt);
+    ln[p++] = '\n';
+    if (SC(SYS_write, g_log_fd, ln, (u64)p, 0, 0, 0) > 0) g_log_rows++;
+}
+
+static int req_starts(const char *req, const char *path) {
+    /* Compare against "GET <path>" */
+    if (req[0] != 'G' || req[1] != 'E' || req[2] != 'T' || req[3] != ' ') return 0;
+    int i = 0;
+    while (path[i]) { if (req[4 + i] != path[i]) return 0; i++; }
+    return 1;
+}
+
 /* HTTP server: serve /api/obd without blocking polling */
 static void serve_http_once(void) {
     if (g_sfd < 0) return;
@@ -168,7 +286,36 @@ static void serve_http_once(void) {
     i32 cfd = (i32)SC(SYS_accept4, g_sfd, 0, 0, 0, 0, 0);
     if (cfd < 0) return;
     char req[256];
-    SC(SYS_read, cfd, req, sizeof(req) - 1, 0, 0, 0);
+    i64 rn = SC(SYS_read, cfd, req, sizeof(req) - 1, 0, 0, 0);
+    if (rn < 0) rn = 0;
+    req[rn] = 0;
+
+    if (req_starts(req, "/api/log/start")) {
+        log_start();
+    } else if (req_starts(req, "/api/log/stop")) {
+        log_stop();
+    } else if (req_starts(req, "/api/log/latest") && g_log_path[0]) {
+        i32 lfd = (i32)SC(SYS_openat, -100, g_log_path, O_RDONLY, 0, 0, 0);
+        if (lfd >= 0) {
+            int p = 0;
+            p = app_str(g_out, p,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/csv\r\n"
+                "Access-Control-Allow-Origin: *\r\n"
+                "Content-Disposition: attachment; filename=\"");
+            p = app_str(g_out, p, g_log_name);
+            p = app_str(g_out, p, "\"\r\nConnection: close\r\n\r\n");
+            SC(SYS_write, cfd, g_out, (u64)p, 0, 0, 0);
+            char cbuf[1024];
+            for (;;) {
+                i64 n = SC(SYS_read, lfd, cbuf, sizeof(cbuf), 0, 0, 0);
+                if (n <= 0) break;
+                SC(SYS_write, cfd, cbuf, (u64)n, 0, 0, 0);
+            }
+            SC(SYS_close, lfd, 0, 0, 0, 0, 0);
+            SC(SYS_close, cfd, 0, 0, 0, 0, 0);
+            return;
+        }
+    }
 
     char body[1024];
     int bp = 0;
@@ -195,7 +342,10 @@ static void serve_http_once(void) {
     bp = app_str(body, bp, ",\"eng_sec\":"); bp = app_i64(body, bp, g_eng_sec);
     bp = app_str(body, bp, ",\"volts_x10\":"); bp = app_i64(body, bp, g_volts_x10);
     bp = app_str(body, bp, ",\"dtc_cnt\":"); bp = app_i64(body, bp, g_dtc_cnt);
-    bp = app_str(body, bp, "}");
+    bp = app_str(body, bp, ",\"logging\":"); bp = app_str(body, bp, g_log_fd >= 0 ? "true" : "false");
+    bp = app_str(body, bp, ",\"log_rows\":"); bp = app_i64(body, bp, (i64)g_log_rows);
+    bp = app_str(body, bp, ",\"log_file\":\""); bp = app_str(body, bp, g_log_name);
+    bp = app_str(body, bp, "\"}");
 
     int p = 0;
     p = app_str(g_out, p,
@@ -538,6 +688,7 @@ void c_main(u64 *sp) {
             if (!ok) break;
             g_polls++;
             cycle++;
+            log_write_row();
             serve_http_once();
         }
         SC(SYS_close, bt, 0,0,0,0,0);
