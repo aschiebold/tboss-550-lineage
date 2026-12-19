@@ -112,6 +112,56 @@ static i32 open_uart(const char *path, u32 cbaud) {
     return fd;
 }
 
+static void run_sh(const char *cmdline) {
+    i64 pid = SC(SYS_clone, 17, 0, 0, 0, 0, 0); // SIGCHLD
+    if (pid == 0) {
+        const char *argv[4];
+        argv[0] = "/system/bin/sh";
+        argv[1] = "-c";
+        argv[2] = cmdline;
+        argv[3] = 0;
+        const char *envp[2];
+        envp[0] = "PATH=/system/bin:/vendor/bin";
+        envp[1] = 0;
+        SC(SYS_execve, "/system/bin/sh", argv, envp, 0, 0, 0);
+        SC(SYS_exit_g, 0, 0, 0, 0, 0, 0);
+    } else if (pid > 0) {
+        SC(SYS_wait4, pid, 0, 0, 0, 0, 0);
+    }
+}
+
+static void launch_camera(void) {
+    run_sh("am start -n com.ts.zkcamera/.CameraActivity >/dev/null 2>&1 &");
+}
+
+static void close_camera(void) {
+    run_sh("am force-stop com.ts.zkcamera >/dev/null 2>&1 &");
+}
+
+static int g_rev_cam_open = 0;
+static int g_rev_on_cnt = 0;
+static int g_rev_off_cnt = 0;
+
+static void check_reverse_gear(u8 gear) {
+    if (gear == 82) { // 'R' (Reverse)
+        g_rev_off_cnt = 0;
+        if (g_rev_on_cnt < 10) g_rev_on_cnt++;
+        if (g_rev_on_cnt == 2 && !g_rev_cam_open) {
+            g_rev_cam_open = 1;
+            launch_camera();
+        }
+    } else {
+        g_rev_on_cnt = 0;
+        if (g_rev_cam_open) {
+            if (g_rev_off_cnt < 10) g_rev_off_cnt++;
+            if (g_rev_off_cnt == 5) {
+                g_rev_cam_open = 0;
+                close_camera();
+            }
+        }
+    }
+}
+
 // Ring parser for 2E 09 11 d[0..16] csum
 static u8 rx_buf[512];
 static int rx_len = 0;
@@ -139,6 +189,7 @@ static void feed_bytes(const u8 *b, int n) {
                 for (int k = 0; k < 21; k++) g_ring[k] = rx_buf[pos + k];
                 g_ring_len = 21;
                 g_frames++;
+                check_reverse_gear(g_d[0]);
                 pos += 21;
                 continue;
             }
@@ -151,24 +202,6 @@ static void feed_bytes(const u8 *b, int n) {
         rx_len = rem;
     }
     if (rx_len > 256) rx_len = 0;
-}
-
-static void launch_camera(void) {
-    i64 pid = SC(SYS_clone, 17, 0, 0, 0, 0, 0); // SIGCHLD
-    if (pid == 0) {
-        const char *argv[6];
-        argv[0] = "/system/bin/sh";
-        argv[1] = "-c";
-        argv[2] = "am start -n com.ts.zkcamera/.CameraActivity >/dev/null 2>&1 &";
-        argv[3] = 0;
-        const char *envp[2];
-        envp[0] = "PATH=/system/bin:/vendor/bin";
-        envp[1] = 0;
-        SC(SYS_execve, "/system/bin/sh", argv, envp, 0, 0, 0);
-        SC(SYS_exit_g, 0, 0, 0, 0, 0, 0);
-    } else if (pid > 0) {
-        SC(SYS_wait4, pid, 0, 0, 0, 0, 0);
-    }
 }
 
 static void handle_client(i32 cfd) {
