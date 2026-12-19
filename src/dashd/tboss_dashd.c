@@ -311,6 +311,22 @@ static void send_mcu_init(i32 fd, int step) {
     }
 }
 
+static void poll_bezel_keys(i32 tfd) {
+    static i32 prev_down = 0;
+    if (tfd < 0) return;
+    i32 ext[4] = { 0, 0, 0, 0 };
+    if (SC(SYS_ioctl, tfd, 0x753UL, ext, 0, 0, 0) < 0) return;
+    if (ext[0] == 1 && prev_down == 0 && ext[1] > 1024) {
+        i32 y = ext[2];
+        if (y < 75)        run_sh("input keyevent 26 >/dev/null 2>&1 &"); // Power
+        else if (y < 170)  run_sh("input keyevent 3  >/dev/null 2>&1 &"); // Home
+        else if (y < 265)  run_sh("input keyevent 4  >/dev/null 2>&1 &"); // Back
+        else if (y < 360)  run_sh("input keyevent 24 >/dev/null 2>&1 &"); // Vol+
+        else if (y < 480)  run_sh("input keyevent 25 >/dev/null 2>&1 &"); // Vol-
+    }
+    prev_down = ext[0];
+}
+
 void c_main(u64 *sp) {
     (void)sp;
     // Tell ARM2 RTOS to release ISP/camera/CMDQ hardware to Linux
@@ -344,6 +360,7 @@ void c_main(u64 *sp) {
 
     // MCU UART is /dev/ttyS2 @ 38400 (B38400 = 0000017)
     i32 ufd = open_uart("/dev/ttyS2", 0000017U);
+    i32 tfd = (i32)SC(SYS_openat, -100, "/proc/forfan_touch_ctrl", O_RDWR, 0, 0, 0);
     set_port_str("/dev/ttyS2"); g_baud = 38400;
     int tick = 0;
 
@@ -355,7 +372,7 @@ void c_main(u64 *sp) {
             pfds[1].fd = ufd; pfds[1].events = 1; pfds[1].revents = 0;
             nfds = 2;
         }
-        u64 ts[2] = {0, 200000000UL}; // 200ms
+        u64 ts[2] = {0, 50000000UL}; // 50ms for snappy bezel button response
         i64 r = SC(SYS_ppoll, pfds, nfds, ts, 0, 0, 0);
         if (r > 0 && (pfds[0].revents & 1)) {
             i32 cfd = (i32)SC(SYS_accept4, sfd, 0, 0, 0, 0, 0);
@@ -368,16 +385,17 @@ void c_main(u64 *sp) {
                 feed_bytes(tmp, (int)n);
             }
         }
+        poll_bezel_keys(tfd);
         tick++;
-        if (tick == 1) send_mcu_init(ufd, 0);
-        else if (tick == 2) send_mcu_init(ufd, 1);
-        else if (tick == 3) send_mcu_init(ufd, 2);
-        else if (tick == 4) send_mcu_init(ufd, 3);
-        else if (tick == 6) send_mcu_init(ufd, 4);
-        else if (tick == 7) send_mcu_init(ufd, 5);
-        else if (tick % 5 == 0) {
+        if (tick == 2) send_mcu_init(ufd, 0);
+        else if (tick == 4) send_mcu_init(ufd, 1);
+        else if (tick == 6) send_mcu_init(ufd, 2);
+        else if (tick == 8) send_mcu_init(ufd, 3);
+        else if (tick == 12) send_mcu_init(ufd, 4);
+        else if (tick == 14) send_mcu_init(ufd, 5);
+        else if (tick % 20 == 0) {
             send_mcu_init(ufd, 1); // periodic SendArmState heartbeat every 1s
-            if (g_frames == 0 && tick % 25 == 0) {
+            if (g_frames == 0 && tick % 100 == 0) {
                 send_mcu_init(ufd, 4);
                 send_mcu_init(ufd, 5);
             }
