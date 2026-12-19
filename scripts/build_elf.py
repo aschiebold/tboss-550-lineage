@@ -150,7 +150,7 @@ def build_elf(c_path: str, out_path: str) -> None:
         0,
         64,
         56,
-        1,
+        2,
         64,
         0,
         0,
@@ -158,8 +158,12 @@ def build_elf(c_path: str, out_path: str) -> None:
     phdr = struct.pack(
         "<IIQQQQQQ", 1, 7, 0, BASE_VA, BASE_VA, len(image), len(image), 0x1000
     )
+    phdr_stack = struct.pack(
+        "<IIQQQQQQ", 0x6474E551, 6, 0, 0, 0, 0, 0, 16
+    )
     image[0:64] = ehdr
     image[64:120] = phdr
+    image[120:176] = phdr_stack
 
     with open(out_path, "wb") as f:
         f.write(image)

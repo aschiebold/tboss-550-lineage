@@ -68,8 +68,9 @@
   <h1>T-BOSS 550 &mdash; SELECT * RAW TELEMETRY</h1>
   <div>
     <button class="cambtn" onclick="fetch('/api/camera')">CAMERAS</button>
+    <span id="obd" class="pill wait">OBD: WAIT</span>
     <span id="port" class="pill wait">SCANNING UART...</span>
-    <span id="rx" class="pill">RX: 0 frames</span>
+    <span id="rx" class="pill">RX: 0</span>
   </div>
 </header>
 
@@ -88,12 +89,23 @@
 <script>
 const gearName = v => ({72:'H (High)',76:'L (Low)',78:'N (Neutral)',80:'P (Park)',82:'R (Reverse)'}[v] || (v ? '0x'+v.toString(16) : '--'));
 const driveStr = (f, r) => `F=${f} R=${r}`;
+const fuelSysName = c => ({0:'OFF',1:'OPEN_TEMP',2:'CLOSED',4:'OPEN_LOAD',8:'OPEN_FLT'}[c] || '--');
 
-function render(j) {
+let lastCan = {};
+let lastObd = {};
+
+function render() {
+  const j = lastCan;
+  const o = lastObd;
+
   const portEl = document.getElementById('port');
-  portEl.textContent = j.port ? `${j.port} @ ${j.baud}` : 'SCANNING UART...';
+  portEl.textContent = j.port ? `CAN ${j.port}` : 'SCANNING UART...';
   portEl.className = 'pill ' + (j.frames > 0 ? 'ok' : 'wait');
-  document.getElementById('rx').textContent = `RX: ${j.frames} (${j.raw_bytes} B)`;
+  document.getElementById('rx').textContent = `CAN:${j.frames||0} OBD:${o.polls||0}`;
+
+  const obdEl = document.getElementById('obd');
+  obdEl.textContent = o.connected ? `OBD: ${o.status}` : `OBD: ${o.status || 'OFFLINE'}`;
+  obdEl.className = 'pill ' + (o.connected ? 'ok' : 'wait');
 
   const d = j.d || new Array(17).fill(0);
   const dw = d[0];
@@ -111,32 +123,46 @@ function render(j) {
   const turnL = (flags >> 2) & 1;
   const turnR = (flags >> 3) & 1;
   const oilWarn = (flags >> 4) & 1;
-  const oilAdValid = (flags >> 5) & 1;
   const distKm = d[9] | (d[10] << 8) | (d[11] << 16);
   const distMi = distKm === 0xffffff ? '--' : (distKm * 0.62137).toFixed(1);
-  const tps = d[12];
   const spdRaw = d[13];
-  const spdKph = (spdRaw === 255 || spdRaw < tps) ? '--' : (spdRaw - tps);
+  const spdKph = spdRaw === 255 ? '--' : spdRaw;
   const spdMph = spdKph === '--' ? '--' : Math.round(spdKph * 0.62137);
-  const rpmRaw = d[14];
-  const rpm = rpmRaw === 255 ? '--' : (rpmRaw * 41);
+  const rpmCan = d[14] === 255 ? '--' : (d[14] * 41);
   const batRaw = d[15];
   const batV = (batRaw * 0.1).toFixed(1);
-  const oilAd = d[16];
+
+  const hasObd = o.connected && o.rpm_x4 >= 0;
+  const obdRpm = hasObd ? Math.round(o.rpm_x4 / 4) : rpmCan;
+  const obdTps = (o.connected && o.tps_raw >= 0) ? (o.tps_raw * 100 / 255).toFixed(1) + '%' : '--';
+  const obdLoad = (o.connected && o.load_raw >= 0) ? (o.load_raw * 100 / 255).toFixed(1) + '%' : '--';
+  const obdMap = (o.connected && o.map_kpa >= 0) ? `${o.map_kpa} kPa` : '--';
+  const obdBaro = (o.connected && o.baro_kpa >= 0) ? `Baro ${o.baro_kpa}` : '';
+  const obdTim = (o.connected && o.timing_raw >= 0) ? `${((o.timing_raw / 2) - 64).toFixed(1)}°` : '--';
+  const stft = (o.connected && o.stft_raw >= 0) ? ((o.stft_raw - 128) * 100 / 128) : null;
+  const ltft = (o.connected && o.ltft_raw >= 0) ? ((o.ltft_raw - 128) * 100 / 128) : null;
+  const obdO2 = (o.connected && o.o2_1_raw >= 0) ? `${(o.o2_1_raw * 0.005).toFixed(3)} V` : '--';
+  const ectC = (o.connected && o.ect_raw >= 0) ? (o.ect_raw - 40) : waterC;
+  const ectF = Math.round(ectC * 1.8 + 32);
+  const iatF = (o.connected && o.iat_raw >= 0) ? `${Math.round((o.iat_raw - 40) * 1.8 + 32)} °F` : '--';
+  const engHrs = (o.connected && o.eng_sec >= 0) ? `${(o.eng_sec / 3600).toFixed(2)} hr` : '--';
+  const obdV = (o.connected && o.volts_x10 > 0) ? `${(o.volts_x10 / 10).toFixed(1)}V` : '';
 
   const items = [
-    { lbl: 'RPM', val: rpm, raw: `raw=${rpmRaw} (x41)` },
-    { lbl: 'Speed', val: `${spdMph} MPH`, raw: `${spdKph} KPH | raw=${spdRaw} TPS=${tps}` },
-    { lbl: 'Gear (Dw)', val: gearName(dw), raw: `raw=${dw} (0x${dw.toString(16)})` },
-    { lbl: 'Battery', val: `${batV} V`, raw: `BatV_AD=${batRaw}`, cls: (batRaw > 0 && batRaw < 121) ? 'warn' : '' },
-    { lbl: 'Coolant Temp', val: `${waterF} °F`, raw: `${waterC} °C | raw=${waterC}`, cls: waterC >= 116 ? 'warn' : '' },
-    { lbl: 'Fuel / OilVal', val: `${oilVal}%`, raw: `OilV_AD=${oilAd} valid=${oilAdValid}` },
-    { lbl: 'Drive Mode', val: driveStr(fDrive, rDrive), raw: `byte1=0x${d[1].toString(16).padStart(2,'0')}` },
-    { lbl: 'Odometer', val: `${distMi} MI`, raw: `${distKm === 0xffffff ? '--' : distKm} KM | raw=${distKm}` },
-    { lbl: 'TPS', val: tps, raw: `d[12]=0x${tps.toString(16).padStart(2,'0')}` },
+    { lbl: 'RPM', val: obdRpm, raw: hasObd ? `ECU exact | CAN=${rpmCan}` : `CAN raw=${d[14]}` },
+    { lbl: 'Speed', val: `${spdMph} MPH`, raw: `${spdKph} KPH | Odo ${distMi} mi` },
+    { lbl: 'Gear / Drive', val: gearName(dw), raw: `${driveStr(fDrive, rDrive)} (0x${d[1].toString(16).padStart(2,'0')})` },
+    { lbl: 'Battery', val: `${batV} V`, raw: obdV ? `MCU ${batV}V | OBD ${obdV}` : `BatV_AD=${batRaw}`, cls: (batRaw > 0 && batRaw < 121) ? 'warn' : '' },
+    { lbl: 'TPS / Load', val: obdTps, raw: `Load ${obdLoad} | ECU K-Line` },
+    { lbl: 'MAP / Timing', val: obdMap, raw: `Tim ${obdTim} | ${obdBaro}` },
+    { lbl: 'Fuel Trims', val: stft !== null ? `ST ${stft >= 0 ? '+' : ''}${stft.toFixed(1)}%` : '--',
+      raw: ltft !== null ? `LT ${ltft >= 0 ? '+' : ''}${ltft.toFixed(1)}% | ${fuelSysName(o.fuel_sys)}` : 'OBD waiting',
+      cls: (stft !== null && Math.abs(stft) >= 15) || (ltft !== null && Math.abs(ltft) >= 15) ? 'warn' : '' },
+    { lbl: 'O2 Sensor', val: obdO2, raw: `Eng ${engHrs} | DTCs: ${o.dtc_cnt||0}`, cls: (o.dtc_cnt > 0) ? 'warn' : '' },
+    { lbl: 'Coolant / IAT', val: `${ectF} °F`, raw: `${ectC}°C | IAT ${iatF}`, cls: ectC >= 102 ? 'warn' : '' },
+    { lbl: 'Fuel Level', val: `${oilVal}%`, raw: (o.connected && o.fuel_raw >= 0) ? `OBD ${(o.fuel_raw*100/255).toFixed(0)}%` : `CAN OilVal=${oilVal}` },
     { lbl: 'Lights', val: `LO:${lowBeam} HI:${highBeam}`, raw: `L:${turnL} R:${turnR} b8=0x${flags.toString(16).padStart(2,'0')}`, cls: (lowBeam||highBeam) ? 'on' : '' },
-    { lbl: 'Warnings', val: `OIL:${oilWarn} MIL:${warnLed}`, raw: `WarnLed=${warnLed} OilWarn=${oilWarn}`, cls: (oilWarn||warnLed===64) ? 'warn' : '' },
-    { lbl: 'Fault (J1939)', val: `SPN ${spn}`, raw: `FMI=${fmi} (d3..5=${d[3]},${d[4]},${d[5]})`, cls: (spn>0 && spn!==0x7ffff) ? 'warn' : '' },
+    { lbl: 'Warnings / J1939', val: (oilWarn||warnLed===64) ? `WARN!` : `OK`, raw: `SPN=${spn} FMI=${fmi} Oil=${oilWarn}`, cls: (oilWarn||warnLed===64||(spn>0&&spn!==0x7ffff)) ? 'warn' : '' },
   ];
 
   document.getElementById('cards').innerHTML = items.map(it =>
@@ -150,14 +176,23 @@ function render(j) {
   document.getElementById('frames').textContent = j.last_hex || 'No frames received yet (turn UTV key ON / engine running)';
 }
 
-async function poll() {
+async function pollCan() {
   try {
     const r = await fetch('/api/data', { cache: 'no-store' });
-    if (r.ok) render(await r.json());
+    if (r.ok) { lastCan = await r.json(); render(); }
   } catch (e) {}
-  setTimeout(poll, 150);
+  setTimeout(pollCan, 200);
 }
-poll();
+
+async function pollObd() {
+  try {
+    const r = await fetch(`http://${location.hostname}:8081/api/obd`, { cache: 'no-store' });
+    if (r.ok) { lastObd = await r.json(); render(); }
+  } catch (e) {}
+  setTimeout(pollObd, 400);
+}
+pollCan();
+pollObd();
 </script>
 </body>
 </html>
