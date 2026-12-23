@@ -10,7 +10,8 @@ terminal readout and flagging anomalies (fuel trims, voltage, coolant temp,
 O2 sensor, DTCs).
 
 Usage:
-    python3 scripts/ecu_logger.py                        # auto-detect port, run until Ctrl-C
+    python3 scripts/ecu_logger.py                        # full log until Ctrl-C
+    python3 scripts/ecu_logger.py --blip                 # high-speed RPM/TPS/MAP/Timing blip log
     python3 scripts/ecu_logger.py --duration 60          # log for 60 seconds
     python3 scripts/ecu_logger.py --port /dev/cu.usbserial-... --out my_run.csv
 """
@@ -74,8 +75,9 @@ class OBDLink:
         if "41 00" not in r:
             raise RuntimeError(f"ECU did not respond to KWP Fast Init (0100 -> {r!r})")
 
-    def query_pid(self, pid_hex: str) -> list[int] | None:
-        r = self.cmd(f"01{pid_hex}", 0.8)
+    def query_pid(self, pid_hex: str, fast: bool = False) -> list[int] | None:
+        q = f"01{pid_hex} 1" if fast else f"01{pid_hex}"
+        r = self.cmd(q, 0.4 if fast else 0.8)
         for line in r.splitlines():
             parts = line.strip().split()
             if len(parts) >= 3 and parts[0] == "41" and parts[1].upper() == pid_hex.upper():
@@ -157,17 +159,119 @@ def main():
     ap.add_argument("--baud", type=int, default=115200, help="Adapter baud rate (default 115200)")
     ap.add_argument("--out", help="Output CSV path (default: logs/ecu_log_<timestamp>.csv)")
     ap.add_argument("--duration", type=float, default=0.0, help="Optional duration in seconds (0 = until Ctrl-C)")
+    ap.add_argument("--blip", action="store_true", help="High-speed transient mode (RPM/TPS/MAP/Timing only) for throttle-blip bog analysis")
     args = ap.parse_args()
 
     port = args.port or auto_detect_port()
     ts_str = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    out_path = args.out or os.path.join(repo_root, "logs", f"ecu_log_{ts_str}.csv")
+    prefix = "ecu_blip" if args.blip else "ecu_log"
+    out_path = args.out or os.path.join(repo_root, "logs", f"{prefix}_{ts_str}.csv")
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
 
     print(f"Connecting to {port} @ {args.baud} baud...")
     obd = OBDLink(port, args.baud)
     obd.init_kwp()
+
+    if args.blip:
+        obd.cmd("ATST 08", 0.3)
+        ect_b = obd.query_pid("05", fast=True)
+        ect_f = round((ect_b[0] - 40) * 1.8 + 32.0, 1) if ect_b else None
+        baro_b = obd.query_pid("33", fast=True)
+        baro = baro_b[0] if baro_b else None
+        print(f"FAST BLIP MODE active! ECT={ect_f}F | Baro={baro} kPa")
+        print(f"Logging RPM/TPS/MAP/Timing at max rate to: {out_path}")
+        print("Do 3-5 quick throttle blips in Neutral (or gear tip-in), then press Ctrl-C.\n")
+
+        stop = False
+        def handle_blip_sig(sig, frame):
+            nonlocal stop
+            stop = True
+        signal.signal(signal.SIGINT, handle_blip_sig)
+        signal.signal(signal.SIGTERM, handle_blip_sig)
+
+        bfields = ["timestamp", "elapsed_s", "rpm", "tps_pct", "map_kpa", "timing_deg", "o2_1_v", "note"]
+        t0 = time.time()
+        n = 0
+        prev_rpm = None
+        prev_tps = None
+        min_rpm, max_rpm, max_tps, max_map = 99999.0, 0.0, 0.0, 0
+
+        with open(out_path, "w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=bfields)
+            w.writeheader()
+            while not stop:
+                el = time.time() - t0
+                if args.duration > 0 and el >= args.duration:
+                    break
+                row = {k: None for k in bfields}
+                row["timestamp"] = datetime.datetime.now().isoformat(timespec="milliseconds")
+                row["elapsed_s"] = round(el, 3)
+                try:
+                    b = obd.query_pid("0C", fast=True)
+                    if b and len(b) >= 2:
+                        row["rpm"] = round(((b[0] << 8) | b[1]) / 4.0, 1)
+                    b = obd.query_pid("11", fast=True)
+                    if b:
+                        row["tps_pct"] = round(b[0] * 100.0 / 255.0, 1)
+                    b = obd.query_pid("0B", fast=True)
+                    if b:
+                        row["map_kpa"] = b[0]
+                    b = obd.query_pid("0E", fast=True)
+                    if b:
+                        row["timing_deg"] = round(b[0] / 2.0 - 64.0, 1)
+                    if n % 4 == 0:
+                        b = obd.query_pid("14", fast=True)
+                        if b:
+                            row["o2_1_v"] = round(b[0] * 0.005, 3)
+                except (OSError, RuntimeError) as exc:
+                    row["note"] = "USB_DROP"
+                    w.writerow(row); f.flush()
+                    print(f"[{el:6.2f}s] !! USB drop ({exc}) — reconnecting...")
+                    obd.close()
+                    while not stop:
+                        time.sleep(0.5)
+                        try:
+                            port = args.port or auto_detect_port()
+                            obd = OBDLink(port, args.baud)
+                            obd.init_kwp()
+                            obd.cmd("ATST 08", 0.3)
+                            break
+                        except Exception:
+                            pass
+                    continue
+
+                note = ""
+                if row["tps_pct"] is not None and prev_tps is not None and row["rpm"] is not None and prev_rpm is not None:
+                    if (row["tps_pct"] - prev_tps) >= 3.0 and (row["rpm"] - prev_rpm) <= -50.0:
+                        note = "BOG_DIP!"
+                row["note"] = note
+                w.writerow(row)
+                f.flush()
+
+                if row["rpm"] is not None:
+                    min_rpm = min(min_rpm, row["rpm"])
+                    max_rpm = max(max_rpm, row["rpm"])
+                    prev_rpm = row["rpm"]
+                if row["tps_pct"] is not None:
+                    max_tps = max(max_tps, row["tps_pct"])
+                    prev_tps = row["tps_pct"]
+                if row["map_kpa"] is not None:
+                    max_map = max(max_map, row["map_kpa"])
+
+                n += 1
+                o2s = f" | O2:{row['o2_1_v']:.3f}V" if row["o2_1_v"] is not None else ""
+                print(
+                    f"[{el:6.2f}s] RPM:{row['rpm'] or 0:6.1f} | TPS:{row['tps_pct'] or 0:4.1f}% | "
+                    f"MAP:{row['map_kpa'] or 0:3d}kPa | TIM:{row['timing_deg'] or 0:+5.1f}°{o2s}"
+                    + (f"  << {note}" if note else "")
+                )
+
+        obd.close()
+        dur = max(0.01, time.time() - t0)
+        print(f"\nBLIP SUMMARY: {n} samples in {dur:.1f}s ({n/dur:.1f} Hz) | RPM {min_rpm:.0f}-{max_rpm:.0f} | Max TPS {max_tps:.1f}% | Max MAP {max_map} kPa")
+        print(f"Saved -> {out_path}")
+        return
 
     dtcs_stored = obd.read_dtcs("03")
     dtcs_pending = obd.read_dtcs("07")
