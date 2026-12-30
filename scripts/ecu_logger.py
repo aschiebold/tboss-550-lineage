@@ -76,8 +76,7 @@ class OBDLink:
             raise RuntimeError(f"ECU did not respond to KWP Fast Init (0100 -> {r!r})")
 
     def query_pid(self, pid_hex: str, fast: bool = False) -> list[int] | None:
-        q = f"01{pid_hex} 1" if fast else f"01{pid_hex}"
-        r = self.cmd(q, 0.4 if fast else 0.8)
+        r = self.cmd(f"01{pid_hex}", 0.5 if fast else 0.8)
         for line in r.splitlines():
             parts = line.strip().split()
             if len(parts) >= 3 and parts[0] == "41" and parts[1].upper() == pid_hex.upper():
@@ -174,7 +173,7 @@ def main():
     obd.init_kwp()
 
     if args.blip:
-        obd.cmd("ATST 08", 0.3)
+        obd.cmd("ATST 19", 0.3)
         ect_b = obd.query_pid("05", fast=True)
         ect_f = round((ect_b[0] - 40) * 1.8 + 32.0, 1) if ect_b else None
         baro_b = obd.query_pid("33", fast=True)
@@ -235,7 +234,7 @@ def main():
                             port = args.port or auto_detect_port()
                             obd = OBDLink(port, args.baud)
                             obd.init_kwp()
-                            obd.cmd("ATST 08", 0.3)
+                            obd.cmd("ATST 19", 0.3)
                             break
                         except Exception:
                             pass
