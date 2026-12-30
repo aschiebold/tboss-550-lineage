@@ -2,136 +2,649 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
-<title>T-Boss 550 Raw Telemetry (SELECT *)</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>T-Boss 550 Instrument Cluster</title>
 <style>
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body {
-    background: #0b0e14; color: #e6edf3;
+  :root {
+    --bg: #070a0f;
+    --panel: #0e141e;
+    --panel-border: #1e2a3b;
+    --text: #f0f6fc;
+    --muted: #7d8b9f;
+    --cyan: #38bdf8;
+    --green: #22c55e;
+    --amber: #f59e0b;
+    --red: #ef4444;
+    --blue: #3b82f6;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: radial-gradient(ellipse at 50% 0%, #101929 0%, var(--bg) 70%);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    user-select: none;
+  }
+  .cluster {
+    display: flex; flex-direction: column;
+    width: 100vw; height: 100vh;
+    padding: 8px 14px 10px;
+    gap: 8px;
+  }
+
+  /* Top Status Bar */
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between;
+    height: 44px; padding: 0 12px;
+    background: rgba(14, 20, 30, 0.85);
+    border: 1px solid var(--panel-border);
+    border-radius: 12px;
+    flex-shrink: 0;
+  }
+  .top-left, .top-right { display: flex; align-items: center; gap: 10px; }
+  .brand {
+    font-size: 14px; font-weight: 800; letter-spacing: 1.5px;
+    color: #94a3b8; text-transform: uppercase;
+  }
+  .badge {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 4px 10px; border-radius: 8px;
+    font-size: 12px; font-weight: 700; letter-spacing: 0.4px;
+    background: #161f2e; color: #cbd5e1; border: 1px solid #243247;
+  }
+  .badge.drive-4wd { background: rgba(56, 189, 248, 0.16); color: var(--cyan); border-color: rgba(56, 189, 248, 0.45); }
+  .badge.drive-lock { background: rgba(245, 158, 11, 0.18); color: var(--amber); border-color: rgba(245, 158, 11, 0.5); }
+  .badge.warn { background: rgba(239, 68, 68, 0.2); color: #fca5a5; border-color: var(--red); animation: pulse 1s infinite; }
+  .badge.on { background: rgba(34, 197, 94, 0.16); color: #4ade80; border-color: rgba(34, 197, 94, 0.45); }
+  .badge.hi { background: rgba(59, 130, 246, 0.22); color: #93c5fd; border-color: var(--blue); }
+  .badge.hidden { display: none; }
+
+  .stat-chip {
+    display: flex; align-items: center; gap: 6px;
+    font-size: 13px; font-weight: 700; color: #e2e8f0;
+    padding: 4px 9px; border-radius: 8px; background: #111824; border: 1px solid #1e2a3b;
+  }
+  .stat-chip .k { font-size: 10px; color: var(--muted); font-weight: 700; letter-spacing: 0.5px; }
+  .stat-chip.warn { border-color: var(--red); color: #fca5a5; background: rgba(239,68,68,0.15); }
+  .fuel-bar {
+    width: 34px; height: 8px; border-radius: 4px; background: #1e293b; overflow: hidden;
+  }
+  .fuel-fill { height: 100%; background: var(--green); width: 0%; transition: width 0.3s; }
+
+  .btn {
+    border: none; border-radius: 8px; padding: 6px 12px;
+    font-size: 12px; font-weight: 800; letter-spacing: 0.6px; cursor: pointer;
+    transition: transform 0.08s, filter 0.12s;
+  }
+  .btn:active { transform: scale(0.95); }
+  .btn-cam { background: #2563eb; color: #fff; }
+  .btn-status {
+    background: #161f2e; color: #94a3b8; border: 1px solid #243247;
+    display: inline-flex; align-items: center; gap: 6px;
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); }
+  .dot.ok { background: var(--green); box-shadow: 0 0 8px var(--green); }
+  .dot.demo { background: var(--cyan); box-shadow: 0 0 8px var(--cyan); }
+
+  /* Main 3-Column Gauge Grid */
+  .stage {
+    flex: 1; min-height: 0;
+    display: grid;
+    grid-template-columns: 1.05fr 1.05fr 0.95fr;
+    gap: 10px;
+  }
+  .panel {
+    background: linear-gradient(180deg, rgba(18, 26, 39, 0.92) 0%, rgba(10, 15, 23, 0.95) 100%);
+    border: 1px solid var(--panel-border);
+    border-radius: 16px;
+    position: relative;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    overflow: hidden;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.04);
+  }
+  .right-col {
+    display: flex; flex-direction: column; gap: 10px; min-height: 0;
+  }
+  .right-col .panel { flex: 1; min-height: 0; padding: 6px 10px; }
+
+  .gauge-svg { width: 100%; height: 100%; max-height: 100%; display: block; }
+  .panel-title {
+    position: absolute; top: 10px; left: 14px;
+    font-size: 11px; font-weight: 800; letter-spacing: 1.2px;
+    color: var(--muted); text-transform: uppercase;
+  }
+  .panel-action {
+    position: absolute; top: 8px; right: 10px;
+    display: flex; align-items: center; gap: 6px;
+  }
+  .btn-mini {
+    background: #1a2436; color: #cbd5e1; border: 1px solid #2b3a52;
+    border-radius: 6px; padding: 3px 8px; font-size: 10px; font-weight: 800;
+    letter-spacing: 0.6px; cursor: pointer; text-transform: uppercase;
+  }
+  .btn-mini:active { background: #26354d; }
+  .src-tag {
+    font-size: 10px; font-weight: 700; color: #64748b; letter-spacing: 0.5px;
+  }
+  .src-tag.live { color: var(--green); }
+  .src-tag.demo { color: var(--cyan); }
+
+  /* Tilt Gauge Layout */
+  .tilt-wrap {
+    width: 100%; height: 100%;
+    display: grid; grid-template-columns: 1.25fr 0.75fr;
+    align-items: center; gap: 4px; padding-top: 16px;
+  }
+  .tilt-box {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    height: 100%;
+  }
+  .tilt-num {
+    font-size: 28px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums;
+  }
+  .tilt-sub {
+    font-size: 10px; font-weight: 700; letter-spacing: 1px; color: var(--muted);
+    text-transform: uppercase; margin-top: 2px;
+  }
+
+  /* Water Temp Danger State */
+  .panel.temp-danger {
+    border-color: var(--red);
+    box-shadow: inset 0 0 28px rgba(239, 68, 68, 0.25);
+  }
+
+  /* Raw Telemetry Drawer (toggled by clicking status pill) */
+  .drawer {
+    position: fixed; inset: 0; background: rgba(4, 6, 10, 0.88);
+    display: none; align-items: center; justify-content: center; z-index: 50;
+    padding: 20px;
+  }
+  .drawer.open { display: flex; }
+  .drawer-card {
+    width: 100%; max-width: 780px; background: #0f1622;
+    border: 1px solid #2b3a52; border-radius: 14px; padding: 16px;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    padding: 10px 14px; font-size: 14px; overflow-x: hidden;
   }
-  header {
-    display: flex; justify-content: space-between; align-items: center;
-    border-bottom: 1px solid #263042; padding-bottom: 6px; margin-bottom: 10px;
+  .drawer-hdr {
+    display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;
   }
-  header h1 { font-size: 18px; color: #58a6ff; letter-spacing: 0.5px; }
-  .pill {
-    padding: 3px 10px; border-radius: 12px; font-size: 12px; font-weight: bold;
-    background: #1f2937; color: #9ca3af;
+  .drawer-hdr h2 { font-size: 14px; color: var(--cyan); }
+  .raw-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px; font-size: 12px; }
+  .raw-cell { background: #080c12; border: 1px solid #1e2a3b; border-radius: 6px; padding: 6px 8px; }
+  .raw-cell .k { color: #64748b; font-size: 10px; }
+  .raw-cell .v { color: #e2e8f0; font-weight: 700; margin-top: 2px; }
+  .raw-hex {
+    background: #080c12; border: 1px solid #1e2a3b; border-radius: 6px; padding: 8px;
+    font-size: 12px; color: #7dd3fc; word-break: break-all; line-height: 1.5;
   }
-  .pill.ok { background: #143d2b; color: #3fb950; }
-  .pill.wait { background: #3b2e13; color: #d29922; }
-  .cambtn {
-    background: #1f6feb; color: #fff; border: none; border-radius: 10px;
-    padding: 5px 14px; font-family: inherit; font-size: 13px; font-weight: bold;
-    cursor: pointer; margin-right: 8px;
-  }
-  .cambtn:active { background: #388bfd; }
-  .logbtn {
-    background: #21262d; color: #e6edf3; border: 1px solid #30363d; border-radius: 10px;
-    padding: 5px 14px; font-family: inherit; font-size: 13px; font-weight: bold;
-    cursor: pointer; margin-right: 8px;
-  }
-  .logbtn.rec { background: #da3633; color: #fff; border-color: #f85149; }
-  .grid {
-    display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
-    margin-bottom: 10px;
-  }
-  .card {
-    background: #131922; border: 1px solid #242e3d; border-radius: 8px;
-    padding: 8px 10px;
-  }
-  .lbl { font-size: 11px; color: #8b949e; text-transform: uppercase; }
-  .val { font-size: 22px; font-weight: 700; color: #f0f6fc; margin-top: 2px; }
-  .raw { font-size: 11px; color: #6e7681; margin-top: 2px; }
-  .warn { border-color: #f85149; background: #2a1215; }
-  .warn .val { color: #ff7b72; }
-  .on { border-color: #3fb950; background: #10261b; }
-  .on .val { color: #56d364; }
-  .rawbox {
-    background: #131922; border: 1px solid #242e3d; border-radius: 8px;
-    padding: 8px 10px; margin-bottom: 8px;
-  }
-  .bytes {
-    display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px;
-  }
-  .bcell {
-    background: #0b0e14; border: 1px solid #2d384a; border-radius: 4px;
-    padding: 3px 6px; text-align: center; min-width: 50px;
-  }
-  .bcell .idx { font-size: 10px; color: #6e7681; }
-  .bcell .hex { font-size: 13px; color: #79c0ff; font-weight: bold; }
-  .bcell .dec { font-size: 10px; color: #8b949e; }
-  .frames {
-    font-size: 12px; color: #a5d6ff; max-height: 90px; overflow-y: auto;
-    white-space: pre; line-height: 1.4; margin-top: 4px;
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.45; }
   }
 </style>
 </head>
 <body>
-<header>
-  <h1>T-BOSS 550 &mdash; SELECT * RAW TELEMETRY</h1>
-  <div>
-    <button id="logbtn" class="logbtn" onclick="toggleLog()">REC LOG</button>
-    <button class="cambtn" onclick="fetch('/api/camera')">CAMERAS</button>
-    <span id="obd" class="pill wait">OBD: WAIT</span>
-    <span id="port" class="pill wait">SCANNING UART...</span>
-    <span id="rx" class="pill">RX: 0</span>
+<div class="cluster">
+  <!-- TOP BAR -->
+  <div class="topbar">
+    <div class="top-left">
+      <span class="brand">T-BOSS 550</span>
+      <span id="driveBadge" class="badge">2WD</span>
+      <span id="lightLow" class="badge on hidden">LOW</span>
+      <span id="lightHigh" class="badge hi hidden">HIGH</span>
+      <span id="turnL" class="badge on hidden">&larr;</span>
+      <span id="turnR" class="badge on hidden">&rarr;</span>
+      <span id="warnOil" class="badge warn hidden">OIL</span>
+      <span id="warnMil" class="badge warn hidden">MIL</span>
+      <span id="warnSpn" class="badge warn hidden">SPN</span>
+    </div>
+    <div class="top-right">
+      <div id="oatChip" class="stat-chip" onclick="refreshWeather(true)" style="cursor:pointer"><span class="k">OUT</span><span id="oatVal">--&deg;F</span></div>
+      <div id="batChip" class="stat-chip"><span class="k">BAT</span><span id="batVal">--.-V</span></div>
+      <div class="stat-chip">
+        <span class="k">FUEL</span>
+        <div class="fuel-bar"><div id="fuelFill" class="fuel-fill"></div></div>
+        <span id="fuelVal">--%</span>
+      </div>
+      <div class="stat-chip"><span class="k">ODO</span><span id="odoVal">--.- MI</span></div>
+      <button class="btn btn-cam" onclick="fetch('/api/camera').catch(()=>{})">CAMERAS</button>
+      <button id="statusBtn" class="btn btn-status" onclick="toggleDrawer()">
+        <span id="statusDot" class="dot"></span>
+        <span id="statusTxt">WAIT</span>
+      </button>
+    </div>
   </div>
-</header>
 
-<div class="grid" id="cards"></div>
+  <!-- MAIN GAUGES -->
+  <div class="stage">
+    <!-- LEFT: RPM + GEAR -->
+    <div class="panel">
+      <div class="panel-title">Tachometer</div>
+      <svg id="rpmSvg" class="gauge-svg" viewBox="0 0 320 320"></svg>
+    </div>
 
-<div class="rawbox">
-  <div class="lbl">LATEST 2E 09 11 PAYLOAD BYTES (d[0]..d[16])</div>
-  <div class="bytes" id="bytes"></div>
+    <!-- CENTER: SPEED -->
+    <div class="panel">
+      <div class="panel-title">Speed</div>
+      <svg id="spdSvg" class="gauge-svg" viewBox="0 0 320 320"></svg>
+    </div>
+
+    <!-- RIGHT: WATER TEMP + TILT -->
+    <div class="right-col">
+      <!-- WATER TEMP -->
+      <div id="tempPanel" class="panel">
+        <div class="panel-title">Water Temp</div>
+        <svg id="tempSvg" class="gauge-svg" viewBox="0 0 300 190"></svg>
+      </div>
+
+      <!-- TILT / INCLINOMETER -->
+      <div class="panel">
+        <div class="panel-title">Incline / Tilt</div>
+        <div class="panel-action">
+          <span id="tiltSrc" class="src-tag">NO IMU</span>
+          <button class="btn-mini" onclick="zeroTilt()">Zero</button>
+        </div>
+        <div class="tilt-wrap">
+          <div class="tilt-box">
+            <svg id="pitchSvg" style="width:100%;height:128px" viewBox="0 0 180 120"></svg>
+            <div id="pitchNum" class="tilt-num" style="color:var(--green)">0&deg;</div>
+            <div id="pitchDir" class="tilt-sub">LEVEL</div>
+          </div>
+          <div class="tilt-box" style="border-left:1px solid #1b2536;padding-left:6px">
+            <svg id="rollSvg" style="width:100%;height:105px" viewBox="0 0 110 100"></svg>
+            <div id="rollNum" class="tilt-num" style="font-size:21px;color:var(--green)">0&deg;</div>
+            <div class="tilt-sub">ROLL</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
 </div>
 
-<div class="rawbox">
-  <div class="lbl">ALL FRAME TYPES SEEN ON BUS (RAW HEX)</div>
-  <div class="frames" id="frames">Waiting for UART data...</div>
+<!-- RAW DIAGNOSTICS DRAWER -->
+<div id="drawer" class="drawer" onclick="if(event.target===this)toggleDrawer()">
+  <div class="drawer-card">
+    <div class="drawer-hdr">
+      <h2>CAN / SENSOR DIAGNOSTICS</h2>
+      <div style="display:flex;gap:8px">
+        <button class="btn-mini" id="demoToggleBtn" onclick="toggleDemo()">Demo Mode</button>
+        <button class="btn-mini" onclick="toggleDrawer()">Close</button>
+      </div>
+    </div>
+    <div id="rawGrid" class="raw-grid"></div>
+    <div id="rawHex" class="raw-hex">Waiting for frames...</div>
+  </div>
 </div>
 
 <script>
-const gearName = v => ({72:'H (High)',76:'L (Low)',78:'N (Neutral)',80:'P (Park)',82:'R (Reverse)'}[v] || (v ? '0x'+v.toString(16) : '--'));
-const driveStr = (f, r) => `F=${f} R=${r}`;
-const fuelSysName = c => ({0:'OFF',1:'OPEN_TEMP',2:'CLOSED',4:'OPEN_LOAD',8:'OPEN_FLT'}[c] || '--');
+const SVG_NS = "http://www.w3.org/2000/svg";
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const el = (tag, attrs, parent) => {
+  const n = document.createElementNS(SVG_NS, tag);
+  for (const k in attrs) n.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(n);
+  return n;
+};
+const polar = (cx, cy, r, deg) => {
+  const rad = (deg - 90) * Math.PI / 180;
+  return [cx + r * Math.cos(rad), cy + r * Math.sin(rad)];
+};
+const arcPath = (cx, cy, r, a0, a1) => {
+  const [x0, y0] = polar(cx, cy, r, a0);
+  const [x1, y1] = polar(cx, cy, r, a1);
+  const large = Math.abs(a1 - a0) > 180 ? 1 : 0;
+  const sweep = a1 >= a0 ? 1 : 0;
+  return `M ${x0.toFixed(1)} ${y0.toFixed(1)} A ${r} ${r} 0 ${large} ${sweep} ${x1.toFixed(1)} ${y1.toFixed(1)}`;
+};
 
-let lastCan = {};
-let lastObd = {};
+// ---------------- BUILD RPM GAUGE (0 - 8000 RPM, redline 7000) ----------------
+const rpmUI = (() => {
+  const svg = document.getElementById('rpmSvg');
+  const cx = 160, cy = 172, r = 122, startA = -130, endA = 130;
+  const mapA = v => startA + (clamp(v, 0, 8000) / 8000) * (endA - startA);
 
-function render() {
-  const j = lastCan;
-  const o = lastObd;
+  // Track & redline band
+  el('path', { d: arcPath(cx, cy, r, startA, endA), fill: 'none', stroke: '#1a2436', 'stroke-width': 16, 'stroke-linecap': 'round' }, svg);
+  el('path', { d: arcPath(cx, cy, r, mapA(6500), endA), fill: 'none', stroke: 'rgba(239,68,68,0.28)', 'stroke-width': 16, 'stroke-linecap': 'round' }, svg);
 
-  const portEl = document.getElementById('port');
-  portEl.textContent = j.port ? `CAN ${j.port}` : 'SCANNING UART...';
-  portEl.className = 'pill ' + (j.frames > 0 ? 'ok' : 'wait');
-  document.getElementById('rx').textContent = `CAN:${j.frames||0} OBD:${o.polls||0}`;
+  // Active arc
+  const activeArc = el('path', { d: arcPath(cx, cy, r, startA, startA), fill: 'none', stroke: '#38bdf8', 'stroke-width': 16, 'stroke-linecap': 'round' }, svg);
 
-  const obdEl = document.getElementById('obd');
-  obdEl.textContent = o.connected ? `OBD: ${o.status}` : `OBD: ${o.status || 'OFFLINE'}`;
-  obdEl.className = 'pill ' + (o.connected ? 'ok' : 'wait');
+  // Ticks & labels
+  for (let v = 0; v <= 8000; v += 250) {
+    const a = mapA(v);
+    const major = v % 1000 === 0;
+    const mid = v % 500 === 0 && !major;
+    const r0 = major ? r - 18 : (mid ? r - 14 : r - 11);
+    const r1 = r - 7;
+    const [x0, y0] = polar(cx, cy, r0, a);
+    const [x1, y1] = polar(cx, cy, r1, a);
+    const col = v >= 7000 ? '#ef4444' : (major ? '#cbd5e1' : '#475569');
+    el('line', { x1: x0, y1: y0, x2: x1, y2: y1, stroke: col, 'stroke-width': major ? 2.6 : 1.3 }, svg);
+    if (major) {
+      const [lx, ly] = polar(cx, cy, r - 33, a);
+      const t = el('text', { x: lx, y: ly + 5, 'text-anchor': 'middle', fill: v >= 7000 ? '#f87171' : '#94a3b8', 'font-size': 15, 'font-weight': 700 }, svg);
+      t.textContent = v / 1000;
+    }
+  }
 
-  const logBtn = document.getElementById('logbtn');
-  if (o.logging) {
-    logBtn.textContent = `● STOP (${o.log_rows||0})`;
-    logBtn.className = 'logbtn rec';
+  // Needle
+  const needleG = el('g', { transform: `rotate(${startA} ${cx} ${cy})` }, svg);
+  el('polygon', { points: `${cx-3.5},${cy+14} ${cx+3.5},${cy+14} ${cx+1.2},${cy-r+16} ${cx-1.2},${cy-r+16}`, fill: '#f8fafc' }, needleG);
+  el('circle', { cx, cy, r: 34, fill: '#0b1018', stroke: '#233147', 'stroke-width': 2 }, svg);
+
+  // Gear indicator inside hub
+  const gearTxt = el('text', { x: cx, y: cy + 12, 'text-anchor': 'middle', fill: '#f8fafc', 'font-size': 36, 'font-weight': 900 }, svg);
+  gearTxt.textContent = '-';
+
+  // Numeric RPM below hub
+  const valTxt = el('text', { x: cx, y: cy + 78, 'text-anchor': 'middle', fill: '#f0f6fc', 'font-size': 28, 'font-weight': 800, 'font-variant-numeric': 'tabular-nums' }, svg);
+  valTxt.textContent = '0';
+  const unitTxt = el('text', { x: cx, y: cy + 96, 'text-anchor': 'middle', fill: '#64748b', 'font-size': 11, 'font-weight': 800, 'letter-spacing': 1.5 }, svg);
+  unitTxt.textContent = 'RPM  (x1000)';
+
+  let lastTxtAt = 0;
+  return {
+    update(rpm, gear, gearColor, now) {
+      const clamped = clamp(rpm, 0, 8000);
+      const a = mapA(clamped);
+      needleG.setAttribute('transform', `rotate(${a.toFixed(2)} ${cx} ${cy})`);
+      activeArc.setAttribute('d', clamped > 20 ? arcPath(cx, cy, r, startA, a) : '');
+      const col = clamped >= 7000 ? '#ef4444' : (clamped >= 5800 ? '#f59e0b' : '#38bdf8');
+      activeArc.setAttribute('stroke', col);
+      if (!lastTxtAt || (now - lastTxtAt) >= 400) {
+        lastTxtAt = now;
+        valTxt.textContent = Math.round(rpm / 10) * 10;
+      }
+      gearTxt.textContent = gear;
+      gearTxt.setAttribute('fill', gearColor);
+    }
+  };
+})();
+
+// ---------------- BUILD SPEED GAUGE (0 - 60 MPH) ----------------
+const spdUI = (() => {
+  const svg = document.getElementById('spdSvg');
+  const cx = 160, cy = 172, r = 122, startA = -130, endA = 130, maxV = 60;
+  const mapA = v => startA + (clamp(v, 0, maxV) / maxV) * (endA - startA);
+
+  el('path', { d: arcPath(cx, cy, r, startA, endA), fill: 'none', stroke: '#1a2436', 'stroke-width': 16, 'stroke-linecap': 'round' }, svg);
+  const activeArc = el('path', { d: '', fill: 'none', stroke: '#22c55e', 'stroke-width': 16, 'stroke-linecap': 'round' }, svg);
+
+  for (let v = 0; v <= maxV; v += 2) {
+    const a = mapA(v);
+    const major = v % 10 === 0;
+    const mid = v % 5 === 0 && !major;
+    const r0 = major ? r - 18 : (mid ? r - 14 : r - 10);
+    const r1 = r - 7;
+    const [x0, y0] = polar(cx, cy, r0, a);
+    const [x1, y1] = polar(cx, cy, r1, a);
+    el('line', { x1: x0, y1: y0, x2: x1, y2: y1, stroke: major ? '#cbd5e1' : '#475569', 'stroke-width': major ? 2.6 : 1.2 }, svg);
+    if (major) {
+      const [lx, ly] = polar(cx, cy, r - 34, a);
+      const t = el('text', { x: lx, y: ly + 5, 'text-anchor': 'middle', fill: '#94a3b8', 'font-size': 15, 'font-weight': 700 }, svg);
+      t.textContent = v;
+    }
+  }
+
+  const needleG = el('g', { transform: `rotate(${startA} ${cx} ${cy})` }, svg);
+  el('polygon', { points: `${cx-3.5},${cy+14} ${cx+3.5},${cy+14} ${cx+1.2},${cy-r+16} ${cx-1.2},${cy-r+16}`, fill: '#38bdf8' }, needleG);
+  el('circle', { cx, cy, r: 46, fill: '#0b1018', stroke: '#233147', 'stroke-width': 2 }, svg);
+
+  const valTxt = el('text', { x: cx, y: cy + 16, 'text-anchor': 'middle', fill: '#f8fafc', 'font-size': 48, 'font-weight': 900, 'font-variant-numeric': 'tabular-nums' }, svg);
+  valTxt.textContent = '0';
+  const unitTxt = el('text', { x: cx, y: cy + 72, 'text-anchor': 'middle', fill: '#38bdf8', 'font-size': 15, 'font-weight': 800, 'letter-spacing': 2 }, svg);
+  unitTxt.textContent = 'MPH';
+  const kphTxt = el('text', { x: cx, y: cy + 93, 'text-anchor': 'middle', fill: '#64748b', 'font-size': 12, 'font-weight': 700 }, svg);
+  kphTxt.textContent = '0 KPH';
+
+  return {
+    update(mph, kph) {
+      const clamped = clamp(mph, 0, maxV);
+      const a = mapA(clamped);
+      needleG.setAttribute('transform', `rotate(${a.toFixed(2)} ${cx} ${cy})`);
+      activeArc.setAttribute('d', clamped > 0.3 ? arcPath(cx, cy, r, startA, a) : '');
+      activeArc.setAttribute('stroke', clamped >= 45 ? '#f59e0b' : '#22c55e');
+      valTxt.textContent = Math.round(mph);
+      kphTxt.textContent = `${Math.round(kph)} KPH`;
+    }
+  };
+})();
+
+// ---------------- BUILD WATER TEMP GAUGE (100 - 260 °F) ----------------
+const tempUI = (() => {
+  const svg = document.getElementById('tempSvg');
+  const cx = 150, cy = 148, r = 104, startA = -90, endA = 90, minF = 100, maxF = 260;
+  const mapA = f => startA + ((clamp(f, minF, maxF) - minF) / (maxF - minF)) * (endA - startA);
+
+  // Colored zone track
+  el('path', { d: arcPath(cx, cy, r, mapA(100), mapA(140)), fill: 'none', stroke: 'rgba(59,130,246,0.35)', 'stroke-width': 15, 'stroke-linecap': 'butt' }, svg);
+  el('path', { d: arcPath(cx, cy, r, mapA(140), mapA(215)), fill: 'none', stroke: 'rgba(34,197,94,0.32)', 'stroke-width': 15, 'stroke-linecap': 'butt' }, svg);
+  el('path', { d: arcPath(cx, cy, r, mapA(215), mapA(238)), fill: 'none', stroke: 'rgba(245,158,11,0.4)', 'stroke-width': 15, 'stroke-linecap': 'butt' }, svg);
+  el('path', { d: arcPath(cx, cy, r, mapA(238), mapA(260)), fill: 'none', stroke: 'rgba(239,68,68,0.55)', 'stroke-width': 15, 'stroke-linecap': 'butt' }, svg);
+
+  const activeArc = el('path', { d: '', fill: 'none', stroke: '#22c55e', 'stroke-width': 15, 'stroke-linecap': 'butt' }, svg);
+
+  [100, 140, 180, 220, 260].forEach(f => {
+    const a = mapA(f);
+    const [x0, y0] = polar(cx, cy, r - 14, a);
+    const [x1, y1] = polar(cx, cy, r + 9, a);
+    el('line', { x1: x0, y1: y0, x2: x1, y2: y1, stroke: '#94a3b8', 'stroke-width': 1.8 }, svg);
+    const [lx, ly] = polar(cx, cy, r - 27, a);
+    const t = el('text', { x: lx, y: ly + 4, 'text-anchor': 'middle', fill: f >= 240 ? '#f87171' : '#64748b', 'font-size': 11, 'font-weight': 700 }, svg);
+    t.textContent = f;
+  });
+
+  const needleG = el('g', { transform: `rotate(${startA} ${cx} ${cy})` }, svg);
+  el('polygon', { points: `${cx-2.5},${cy} ${cx+2.5},${cy} ${cx+1},${cy-r+10} ${cx-1},${cy-r+10}`, fill: '#f8fafc' }, needleG);
+  el('circle', { cx, cy, r: 8, fill: '#f8fafc' }, svg);
+
+  const valTxt = el('text', { x: cx, y: cy - 22, 'text-anchor': 'middle', fill: '#f0f6fc', 'font-size': 36, 'font-weight': 900, 'font-variant-numeric': 'tabular-nums' }, svg);
+  valTxt.textContent = '--°F';
+  const cTxt = el('text', { x: cx, y: cy + 28, 'text-anchor': 'middle', fill: '#7d8b9f', 'font-size': 12, 'font-weight': 700 }, svg);
+  cTxt.textContent = '-- °C';
+
+  return {
+    update(tempC, valid) {
+      const panel = document.getElementById('tempPanel');
+      if (!valid) {
+        valTxt.textContent = '--°F'; cTxt.textContent = '-- °C';
+        panel.classList.remove('temp-danger');
+        return;
+      }
+      const tempF = tempC * 1.8 + 32;
+      const a = mapA(tempF);
+      needleG.setAttribute('transform', `rotate(${a.toFixed(2)} ${cx} ${cy})`);
+      activeArc.setAttribute('d', tempF > minF + 1 ? arcPath(cx, cy, r, startA, a) : '');
+      const col = tempF >= 238 ? '#ef4444' : (tempF >= 215 ? '#f59e0b' : (tempF < 135 ? '#38bdf8' : '#22c55e'));
+      activeArc.setAttribute('stroke', col);
+      valTxt.setAttribute('fill', tempF >= 238 ? '#fca5a5' : '#f0f6fc');
+      valTxt.textContent = `${Math.round(tempF)}°F`;
+      cTxt.textContent = `${Math.round(tempC)} °C`;
+      panel.classList.toggle('temp-danger', tempC >= 116);
+    }
+  };
+})();
+
+// ---------------- BUILD TILT / INCLINOMETER (PITCH + ROLL) ----------------
+const tiltUI = (() => {
+  // Pitch SVG (side profile UTV)
+  const pSvg = document.getElementById('pitchSvg');
+  const pcx = 90, pcy = 68;
+  // Horizon reference line & angle ticks
+  el('line', { x1: 12, y1: pcy, x2: 168, y2: pcy, stroke: '#1e293b', 'stroke-width': 1.5, 'stroke-dasharray': '4 4' }, pSvg);
+  [-30, -15, 0, 15, 30].forEach(deg => {
+    const rad = deg * Math.PI / 180;
+    const x1 = pcx + 70 * Math.cos(rad), y1 = pcy - 70 * Math.sin(rad);
+    const x2 = pcx + 78 * Math.cos(rad), y2 = pcy - 78 * Math.sin(rad);
+    el('line', { x1, y1, x2, y2, stroke: Math.abs(deg) >= 30 ? '#ef4444' : (Math.abs(deg) >= 15 ? '#f59e0b' : '#475569'), 'stroke-width': 2 }, pSvg);
+    const lx1 = pcx - 70 * Math.cos(rad), ly1 = pcy + 70 * Math.sin(rad);
+    const lx2 = pcx - 78 * Math.cos(rad), ly2 = pcy + 78 * Math.sin(rad);
+    el('line', { x1: lx1, y1: ly1, x2: lx2, y2: ly2, stroke: Math.abs(deg) >= 30 ? '#ef4444' : (Math.abs(deg) >= 15 ? '#f59e0b' : '#475569'), 'stroke-width': 2 }, pSvg);
+  });
+
+  // Rotating ground + side-profile UTV group (positive pitch = nose UP = rotate counter-clockwise)
+  const utvSide = el('g', { transform: `rotate(0 ${pcx} ${pcy})` }, pSvg);
+  const slopeLine = el('line', { x1: 24, y1: pcy + 14, x2: 156, y2: pcy + 14, stroke: '#22c55e', 'stroke-width': 2.5, 'stroke-linecap': 'round' }, utvSide);
+  // UTV body + roll cage + bed (facing right)
+  el('path', { d: `M 42 ${pcy+4} L 42 ${pcy-10} L 68 ${pcy-10} L 76 ${pcy-26} L 108 ${pcy-26} L 118 ${pcy-10} L 136 ${pcy-6} L 138 ${pcy+4} Z`, fill: '#1e293b', stroke: '#94a3b8', 'stroke-width': 2, 'stroke-linejoin': 'round' }, utvSide);
+  // Roll cage window cutout
+  el('path', { d: `M 74 ${pcy-10} L 80 ${pcy-22} L 104 ${pcy-22} L 111 ${pcy-10} Z`, fill: '#0b1018', stroke: '#64748b', 'stroke-width': 1.2 }, utvSide);
+  // Wheels
+  el('circle', { cx: 60, cy: pcy + 5, r: 9, fill: '#0b1018', stroke: '#e2e8f0', 'stroke-width': 2.8 }, utvSide);
+  el('circle', { cx: 120, cy: pcy + 5, r: 9, fill: '#0b1018', stroke: '#e2e8f0', 'stroke-width': 2.8 }, utvSide);
+
+  // Roll SVG (rear profile UTV)
+  const rSvg = document.getElementById('rollSvg');
+  const rcx = 55, rcy = 58;
+  el('line', { x1: 8, y1: rcy, x2: 102, y2: rcy, stroke: '#1e293b', 'stroke-width': 1.5, 'stroke-dasharray': '3 3' }, rSvg);
+  const utvRear = el('g', { transform: `rotate(0 ${rcx} ${rcy})` }, rSvg);
+  const rollLine = el('line', { x1: 14, y1: rcy + 14, x2: 96, y2: rcy + 14, stroke: '#22c55e', 'stroke-width': 2.5, 'stroke-linecap': 'round' }, utvRear);
+  // Rear UTV silhouette
+  el('path', { d: `M 31 ${rcy+4} L 31 ${rcy-10} L 37 ${rcy-26} L 73 ${rcy-26} L 79 ${rcy-10} L 79 ${rcy+4} Z`, fill: '#1e293b', stroke: '#94a3b8', 'stroke-width': 2, 'stroke-linejoin': 'round' }, utvRear);
+  el('rect', { x: 25, y: rcy - 3, width: 9, height: 17, rx: 3, fill: '#0b1018', stroke: '#e2e8f0', 'stroke-width': 2.2 }, utvRear);
+  el('rect', { x: 76, y: rcy - 3, width: 9, height: 17, rx: 3, fill: '#0b1018', stroke: '#e2e8f0', 'stroke-width': 2.2 }, utvRear);
+
+  const pitchNum = document.getElementById('pitchNum');
+  const pitchDir = document.getElementById('pitchDir');
+  const rollNum = document.getElementById('rollNum');
+
+  const tiltColor = deg => {
+    const a = Math.abs(deg);
+    return a >= 25 ? '#ef4444' : (a >= 15 ? '#f59e0b' : '#22c55e');
+  };
+
+  return {
+    update(pitch, roll) {
+      const p = clamp(pitch, -45, 45);
+      const r = clamp(roll, -45, 45);
+      // Nose UP = positive pitch = counter-clockwise rotation (negative SVG deg)
+      utvSide.setAttribute('transform', `rotate(${(-p).toFixed(1)} ${pcx} ${pcy})`);
+      utvRear.setAttribute('transform', `rotate(${r.toFixed(1)} ${rcx} ${rcy})`);
+      const pc = tiltColor(p), rc = tiltColor(r);
+      slopeLine.setAttribute('stroke', pc);
+      rollLine.setAttribute('stroke', rc);
+      pitchNum.style.color = pc;
+      rollNum.style.color = rc;
+      const pRound = Math.round(p);
+      const rRound = Math.round(r);
+      pitchNum.textContent = `${pRound > 0 ? '+' : ''}${pRound}°`;
+      pitchDir.textContent = Math.abs(pRound) < 2 ? 'LEVEL' : (pRound > 0 ? 'INCLINE ▲' : 'DECLINE ▼');
+      rollNum.textContent = `${rRound > 0 ? '+' : ''}${rRound}°`;
+    }
+  };
+})();
+
+// ---------------- TILT SENSOR HANDLING (API > DeviceMotion > DeviceOrientation) ----------------
+const tiltState = {
+  rawPitch: 0, rawRoll: 0,
+  zeroPitch: parseFloat(localStorage.getItem('tboss_zero_pitch') || '0') || 0,
+  zeroRoll: parseFloat(localStorage.getItem('tboss_zero_roll') || '0') || 0,
+  source: 'NONE',
+  hasApiTilt: false
+};
+
+function setTiltSource(src, cls) {
+  tiltState.source = src;
+  const elSrc = document.getElementById('tiltSrc');
+  elSrc.textContent = src;
+  elSrc.className = 'src-tag ' + (cls || '');
+}
+
+function zeroTilt() {
+  tiltState.zeroPitch = tiltState.rawPitch;
+  tiltState.zeroRoll = tiltState.rawRoll;
+  localStorage.setItem('tboss_zero_pitch', tiltState.zeroPitch.toFixed(2));
+  localStorage.setItem('tboss_zero_roll', tiltState.zeroRoll.toFixed(2));
+}
+
+if (window.DeviceMotionEvent) {
+  window.addEventListener('devicemotion', e => {
+    if (tiltState.hasApiTilt || demoMode) return;
+    const g = e.accelerationIncludingGravity;
+    if (!g || (g.x == null && g.y == null && g.z == null)) return;
+    const ax = g.x || 0, ay = g.y || 0, az = g.z || 0;
+    if (Math.hypot(ax, ay, az) < 1) return;
+    // Landscape dash-mounted head unit: gravity mainly in Y/Z; pitch from Z vs Y, roll from X vs Y/Z
+    const pitch = Math.atan2(az, Math.hypot(ax, ay)) * 180 / Math.PI;
+    const roll = Math.atan2(ax, Math.hypot(ay, az)) * 180 / Math.PI;
+    tiltState.rawPitch = tiltState.rawPitch * 0.8 + pitch * 0.2;
+    tiltState.rawRoll = tiltState.rawRoll * 0.8 + roll * 0.2;
+    if (tiltState.source !== 'IMU') setTiltSource('IMU', 'live');
+  });
+}
+if (window.DeviceOrientationEvent) {
+  window.addEventListener('deviceorientation', e => {
+    if (tiltState.hasApiTilt || demoMode || tiltState.source === 'IMU') return;
+    if (e.beta == null && e.gamma == null) return;
+    tiltState.rawPitch = tiltState.rawPitch * 0.8 + (e.beta || 0) * 0.2;
+    tiltState.rawRoll = tiltState.rawRoll * 0.8 + (e.gamma || 0) * 0.2;
+    setTiltSource('ORIENT', 'live');
+  });
+}
+
+// ---------------- TELEMETRY STATE & SMOOTH ANIMATION LOOP ----------------
+const target = { rpm: 0, mph: 0, kph: 0, tempC: 0, tempValid: false, gear: '-', gearColor: '#94a3b8' };
+const smooth = { rpm: 0, mph: 0, kph: 0, tempC: 60, pitch: 0, roll: 0 };
+let lastJson = null;
+let demoMode = new URLSearchParams(location.search).get('demo') === '1';
+
+const gearMap = {
+  72: ['H', '#22c55e'],
+  76: ['L', '#f59e0b'],
+  78: ['N', '#38bdf8'],
+  80: ['P', '#cbd5e1'],
+  82: ['R', '#ef4444']
+};
+
+function toggleDrawer() {
+  document.getElementById('drawer').classList.toggle('open');
+}
+function toggleDemo() {
+  demoMode = !demoMode;
+  document.getElementById('demoToggleBtn').textContent = demoMode ? 'Exit Demo' : 'Demo Mode';
+  if (!demoMode) setTiltSource(tiltState.hasApiTilt ? 'USB IMU' : 'NO IMU', tiltState.hasApiTilt ? 'live' : '');
+}
+
+function applyTelemetry(j) {
+  lastJson = j;
+  const dot = document.getElementById('statusDot');
+  const txt = document.getElementById('statusTxt');
+  if (demoMode) {
+    dot.className = 'dot demo'; txt.textContent = 'DEMO';
+  } else if (j.frames > 0) {
+    dot.className = 'dot ok'; txt.textContent = 'LIVE';
   } else {
-    logBtn.textContent = o.log_file ? `REC LOG (saved ${o.log_rows||0})` : 'REC LOG';
-    logBtn.className = 'logbtn';
+    dot.className = 'dot'; txt.textContent = 'WAIT';
   }
 
   const d = j.d || new Array(17).fill(0);
-  const dw = d[0];
-  const fDrive = d[1] & 0x0f;
-  const rDrive = (d[1] >> 4) & 0x0f;
+  const gInfo = gearMap[d[0]] || ['-', '#64748b'];
+  target.gear = gInfo[0];
+  target.gearColor = gInfo[1];
+
+  const driveByte = d[1];
+  const fDrive = driveByte & 0x0f;
+  const rDrive = (driveByte >> 4) & 0x0f;
+  const driveEl = document.getElementById('driveBadge');
+  if (j.frames === 0 || driveByte === 0x0f) {
+    driveEl.textContent = '2WD'; driveEl.className = 'badge';
+  } else if (driveByte === 0x5f) {
+    driveEl.textContent = '2WD LOCK'; driveEl.className = 'badge drive-lock';
+  } else if (driveByte === 0x50 || driveByte === 0x00) {
+    driveEl.textContent = '4WD'; driveEl.className = 'badge drive-4wd';
+  } else if (driveByte === 0x55 || driveByte === 0x05) {
+    driveEl.textContent = '4WD LOCK'; driveEl.className = 'badge drive-lock';
+  } else {
+    driveEl.textContent = `DRV 0x${driveByte.toString(16).toUpperCase().padStart(2,'0')}`;
+    driveEl.className = 'badge drive-4wd';
+  }
+
   const warnLed = d[2];
   const spn = d[3] | (d[4] << 8) | ((d[5] >> 5) << 16);
   const fmi = d[5] & 0x1f;
   const waterC = d[6];
-  const waterF = Math.round(waterC * 1.8 + 32);
   const oilVal = d[7];
   const flags = d[8];
   const lowBeam = flags & 1;
@@ -140,83 +653,202 @@ function render() {
   const turnR = (flags >> 3) & 1;
   const oilWarn = (flags >> 4) & 1;
   const distKm = d[9] | (d[10] << 8) | (d[11] << 16);
-  const distMi = distKm === 0xffffff ? '--' : (distKm * 0.62137).toFixed(1);
+  const tps = d[12];
   const spdRaw = d[13];
-  const spdKph = spdRaw === 255 ? '--' : spdRaw;
-  const spdMph = spdKph === '--' ? '--' : Math.round(spdKph * 0.62137);
-  const rpmCan = d[14] === 255 ? '--' : (d[14] * 41);
+  const spdKph = (spdRaw === 255 || spdRaw < tps) ? 0 : (spdRaw - tps);
+  const spdMph = spdKph * 0.62137;
+  const rpmRaw = d[14];
+  const rpm = rpmRaw === 255 ? 0 : (rpmRaw * 41);
   const batRaw = d[15];
-  const batV = (batRaw * 0.1).toFixed(1);
+  const batV = batRaw * 0.1;
 
-  const hasObd = o.connected && o.rpm_x4 >= 0;
-  const obdRpm = hasObd ? Math.round(o.rpm_x4 / 4) : rpmCan;
-  const obdTps = (o.connected && o.tps_raw >= 0) ? (o.tps_raw * 100 / 255).toFixed(1) + '%' : '--';
-  const obdLoad = (o.connected && o.load_raw >= 0) ? (o.load_raw * 100 / 255).toFixed(1) + '%' : '--';
-  const obdMap = (o.connected && o.map_kpa >= 0) ? `${o.map_kpa} kPa` : '--';
-  const obdBaro = (o.connected && o.baro_kpa >= 0) ? `Baro ${o.baro_kpa}` : '';
-  const obdTim = (o.connected && o.timing_raw >= 0) ? `${((o.timing_raw / 2) - 64).toFixed(1)}°` : '--';
-  const stft = (o.connected && o.stft_raw >= 0) ? ((o.stft_raw - 128) * 100 / 128) : null;
-  const ltft = (o.connected && o.ltft_raw >= 0) ? ((o.ltft_raw - 128) * 100 / 128) : null;
-  const obdO2 = (o.connected && o.o2_1_raw >= 0) ? `${(o.o2_1_raw * 0.005).toFixed(3)} V` : '--';
-  const ectC = (o.connected && o.ect_raw >= 0) ? (o.ect_raw - 40) : waterC;
-  const ectF = Math.round(ectC * 1.8 + 32);
-  const iatF = (o.connected && o.iat_raw >= 0) ? `${Math.round((o.iat_raw - 40) * 1.8 + 32)} °F` : '--';
-  const engHrs = (o.connected && o.eng_sec >= 0) ? `${(o.eng_sec / 3600).toFixed(2)} hr` : '--';
-  const obdV = (o.connected && o.volts_x10 > 0) ? `${(o.volts_x10 / 10).toFixed(1)}V` : '';
+  target.rpm = rpm;
+  target.mph = spdMph;
+  target.kph = spdKph;
+  target.tempC = waterC;
+  target.tempValid = (j.frames > 0 || demoMode) && waterC > 0 && waterC < 255;
 
-  const items = [
-    { lbl: 'RPM', val: obdRpm, raw: hasObd ? `ECU exact | CAN=${rpmCan}` : `CAN raw=${d[14]}` },
-    { lbl: 'Speed', val: `${spdMph} MPH`, raw: `${spdKph} KPH | Odo ${distMi} mi` },
-    { lbl: 'Gear / Drive', val: gearName(dw), raw: `${driveStr(fDrive, rDrive)} (0x${d[1].toString(16).padStart(2,'0')})` },
-    { lbl: 'Battery', val: `${batV} V`, raw: obdV ? `MCU ${batV}V | OBD ${obdV}` : `BatV_AD=${batRaw}`, cls: (batRaw > 0 && batRaw < 121) ? 'warn' : '' },
-    { lbl: 'TPS / Load', val: obdTps, raw: `Load ${obdLoad} | ECU K-Line` },
-    { lbl: 'MAP / Timing', val: obdMap, raw: `Tim ${obdTim} | ${obdBaro}` },
-    { lbl: 'Fuel Trims', val: stft !== null ? `ST ${stft >= 0 ? '+' : ''}${stft.toFixed(1)}%` : '--',
-      raw: ltft !== null ? `LT ${ltft >= 0 ? '+' : ''}${ltft.toFixed(1)}% | ${fuelSysName(o.fuel_sys)}` : 'OBD waiting',
-      cls: (stft !== null && Math.abs(stft) >= 15) || (ltft !== null && Math.abs(ltft) >= 15) ? 'warn' : '' },
-    { lbl: 'O2 Sensor', val: obdO2, raw: `Eng ${engHrs} | DTCs: ${o.dtc_cnt||0}`, cls: (o.dtc_cnt > 0) ? 'warn' : '' },
-    { lbl: 'Coolant / IAT', val: `${ectF} °F`, raw: `${ectC}°C | IAT ${iatF}`, cls: ectC >= 102 ? 'warn' : '' },
-    { lbl: 'Fuel Level', val: `${oilVal}%`, raw: (o.connected && o.fuel_raw >= 0) ? `OBD ${(o.fuel_raw*100/255).toFixed(0)}%` : `CAN OilVal=${oilVal}` },
-    { lbl: 'Lights', val: `LO:${lowBeam} HI:${highBeam}`, raw: `L:${turnL} R:${turnR} b8=0x${flags.toString(16).padStart(2,'0')}`, cls: (lowBeam||highBeam) ? 'on' : '' },
-    { lbl: 'Warnings / J1939', val: (oilWarn||warnLed===64) ? `WARN!` : `OK`, raw: `SPN=${spn} FMI=${fmi} Oil=${oilWarn}`, cls: (oilWarn||warnLed===64||(spn>0&&spn!==0x7ffff)) ? 'warn' : '' },
-  ];
+  // Optional IMU fields from daemon (/api/data) if present
+  if (typeof j.pitch === 'number' && typeof j.roll === 'number') {
+    tiltState.hasApiTilt = true;
+    tiltState.rawPitch = j.pitch;
+    tiltState.rawRoll = j.roll;
+    setTiltSource('USB IMU', 'live');
+  }
 
-  document.getElementById('cards').innerHTML = items.map(it =>
-    `<div class="card ${it.cls||''}"><div class="lbl">${it.lbl}</div><div class="val">${it.val}</div><div class="raw">${it.raw}</div></div>`
-  ).join('');
+  // Top bar indicators
+  document.getElementById('lightLow').classList.toggle('hidden', !lowBeam);
+  document.getElementById('lightHigh').classList.toggle('hidden', !highBeam);
+  document.getElementById('turnL').classList.toggle('hidden', !turnL);
+  document.getElementById('turnR').classList.toggle('hidden', !turnR);
+  document.getElementById('warnOil').classList.toggle('hidden', !oilWarn);
+  document.getElementById('warnMil').classList.toggle('hidden', warnLed !== 64);
+  const hasSpn = spn > 0 && spn !== 0x7ffff;
+  const spnEl = document.getElementById('warnSpn');
+  spnEl.classList.toggle('hidden', !hasSpn);
+  if (hasSpn) spnEl.textContent = `SPN ${spn}`;
 
-  document.getElementById('bytes').innerHTML = d.map((v, i) =>
-    `<div class="bcell"><div class="idx">d[${i}]</div><div class="hex">${v.toString(16).toUpperCase().padStart(2,'0')}</div><div class="dec">${v}</div></div>`
-  ).join('');
+  document.getElementById('batVal').textContent = batRaw > 0 ? `${batV.toFixed(1)}V` : '--.-V';
+  document.getElementById('batChip').classList.toggle('warn', batRaw > 0 && batRaw < 121);
 
-  document.getElementById('frames').textContent = j.last_hex || 'No frames received yet (turn UTV key ON / engine running)';
+  const fuelPct = clamp(oilVal, 0, 100);
+  document.getElementById('fuelVal').textContent = (j.frames > 0 || demoMode) ? `${fuelPct}%` : '--%';
+  const ff = document.getElementById('fuelFill');
+  ff.style.width = `${fuelPct}%`;
+  ff.style.background = fuelPct <= 15 ? '#ef4444' : (fuelPct <= 30 ? '#f59e0b' : '#22c55e');
+
+  document.getElementById('odoVal').textContent =
+    (distKm === 0xffffff || (j.frames === 0 && !demoMode)) ? '--.- MI' : `${(distKm * 0.62137).toFixed(1)} MI`;
+
+  // Update diagnostics drawer if open
+  if (document.getElementById('drawer').classList.contains('open')) {
+    const cells = [
+      ['PORT', `${j.port || '--'} @ ${j.baud || 0}`],
+      ['FRAMES', `${j.frames} (${j.raw_bytes} B)`],
+      ['TPS / SPD_RAW', `TPS=${tps} RAW=${spdRaw}`],
+      ['RPM_RAW', `${rpmRaw} (x41)`],
+      ['WATER_C', `${waterC} °C`],
+      ['DRIVE BYTE', `0x${d[1].toString(16).padStart(2,'0')} (F=${fDrive} R=${rDrive})`],
+      ['FAULT', `SPN=${spn} FMI=${fmi}`],
+      ['TILT SRC', `${tiltState.source} (zP=${tiltState.zeroPitch.toFixed(1)} zR=${tiltState.zeroRoll.toFixed(1)})`],
+      ['OUTSIDE TEMP', `${weatherState.tempF != null ? Math.round(weatherState.tempF)+'°F' : '--'} (${weatherState.src})`]
+    ];
+    document.getElementById('rawGrid').innerHTML = cells.map(([k, v]) =>
+      `<div class="raw-cell"><div class="k">${k}</div><div class="v">${v}</div></div>`
+    ).join('');
+    document.getElementById('rawHex').textContent = j.last_hex || 'No UART frames received yet.';
+  }
 }
 
-async function toggleLog() {
-  const act = lastObd.logging ? 'stop' : 'start';
+// Animation loop (60fps smooth interpolation)
+let t0 = performance.now();
+function tick(now) {
+  if (demoMode) {
+    const s = (now - t0) * 0.001;
+    const spdKph = Math.round(32 + 24 * Math.sin(s * 0.45));
+    const rpmRaw = Math.round(65 + 75 * (0.5 + 0.5 * Math.sin(s * 0.6)));
+    const waterC = Math.round(88 + 14 * Math.sin(s * 0.25));
+    const pitch = 18 * Math.sin(s * 0.5);
+    const roll = 12 * Math.sin(s * 0.35 + 1.1);
+    tiltState.rawPitch = pitch;
+    tiltState.rawRoll = roll;
+    setTiltSource('DEMO', 'demo');
+    const demoD = [72, 0x00, 0, 0, 0, 0, waterC, 74, 0x01, 198, 0, 0, 10, 10 + spdKph, rpmRaw, 141, 0];
+    applyTelemetry({ port: 'DEMO', baud: 38400, frames: 999, raw_bytes: 20979, d: demoD, last_hex: 'DEMO MODE ACTIVE' });
+  }
+
+  const k = 0.16;
+  smooth.rpm += (target.rpm - smooth.rpm) * 0.06;
+  smooth.mph += (target.mph - smooth.mph) * k;
+  smooth.kph += (target.kph - smooth.kph) * k;
+  if (target.tempValid) smooth.tempC += (target.tempC - smooth.tempC) * 0.12;
+
+  const pTarget = tiltState.rawPitch - tiltState.zeroPitch;
+  const rTarget = tiltState.rawRoll - tiltState.zeroRoll;
+  smooth.pitch += (pTarget - smooth.pitch) * 0.15;
+  smooth.roll += (rTarget - smooth.roll) * 0.15;
+
+  rpmUI.update(smooth.rpm, target.gear, target.gearColor, now);
+  spdUI.update(smooth.mph, smooth.kph);
+  tempUI.update(smooth.tempC, target.tempValid);
+  tiltUI.update(smooth.pitch, smooth.roll);
+
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+
+// ---------------- OUTSIDE AIR TEMP (GPS -> Open-Meteo, cached + IP fallback) ----------------
+const weatherState = {
+  tempF: null,
+  src: 'WAIT',
+  lat: parseFloat(localStorage.getItem('tboss_lat') || 'NaN'),
+  lon: parseFloat(localStorage.getItem('tboss_lon') || 'NaN')
+};
+
+function renderOat(tempF) {
+  const elVal = document.getElementById('oatVal');
+  if (tempF == null || isNaN(tempF)) { elVal.textContent = '--°F'; return; }
+  const r = Math.round(tempF);
+  elVal.textContent = `${r}°F`;
+  elVal.style.color = r <= 32 ? '#38bdf8' : (r >= 95 ? '#f59e0b' : '#e2e8f0');
+}
+
+// Show recent cached temp immediately on boot/offline
+(() => {
+  const savedF = parseFloat(localStorage.getItem('tboss_oat_f') || 'NaN');
+  const savedTs = parseInt(localStorage.getItem('tboss_oat_ts') || '0', 10);
+  if (!isNaN(savedF) && (Date.now() - savedTs) < 6 * 3600 * 1000) {
+    weatherState.tempF = savedF;
+    weatherState.src = 'CACHE';
+    renderOat(savedF);
+  }
+})();
+
+async function fetchTempForCoords(lat, lon, src) {
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&current=temperature_2m&temperature_unit=fahrenheit`;
+  const r = await fetch(url, { cache: 'no-store' });
+  if (!r.ok) return false;
+  const j = await r.json();
+  const t = j && j.current ? j.current.temperature_2m : null;
+  if (typeof t === 'number') {
+    weatherState.tempF = t;
+    weatherState.src = `${src} ${lat.toFixed(2)},${lon.toFixed(2)}`;
+    weatherState.lat = lat;
+    weatherState.lon = lon;
+    localStorage.setItem('tboss_lat', String(lat));
+    localStorage.setItem('tboss_lon', String(lon));
+    localStorage.setItem('tboss_oat_f', String(t));
+    localStorage.setItem('tboss_oat_ts', String(Date.now()));
+    renderOat(t);
+    return true;
+  }
+  return false;
+}
+
+function getGpsCoords() {
+  return new Promise(resolve => {
+    if (!navigator.geolocation) return resolve(null);
+    navigator.geolocation.getCurrentPosition(
+      p => resolve({ lat: p.coords.latitude, lon: p.coords.longitude }),
+      () => resolve(null),
+      { enableHighAccuracy: false, timeout: 8000, maximumAge: 300000 }
+    );
+  });
+}
+
+async function refreshWeather(force) {
+  if (demoMode && !force) { renderOat(68); weatherState.src = 'DEMO'; return; }
   try {
-    const r = await fetch(`http://${location.hostname}:8081/api/log/${act}`, { cache: 'no-store' });
-    if (r.ok) { lastObd = await r.json(); render(); }
+    const gps = await getGpsCoords();
+    if (gps && await fetchTempForCoords(gps.lat, gps.lon, 'GPS')) return;
   } catch (e) {}
+  // Fallback: IP geolocation (handy indoors/garage on Wi-Fi) or last cached GPS coords
+  try {
+    const r = await fetch('https://get.geojs.io/v1/ip/geo.json', { cache: 'no-store' });
+    if (r.ok) {
+      const g = await r.json();
+      const lat = parseFloat(g.latitude), lon = parseFloat(g.longitude);
+      if (!isNaN(lat) && !isNaN(lon) && await fetchTempForCoords(lat, lon, 'IP')) return;
+    }
+  } catch (e) {}
+  if (!isNaN(weatherState.lat) && !isNaN(weatherState.lon)) {
+    try { await fetchTempForCoords(weatherState.lat, weatherState.lon, 'LAST-GPS'); } catch (e) {}
+  }
 }
 
-async function pollCan() {
-  try {
-    const r = await fetch('/api/data', { cache: 'no-store' });
-    if (r.ok) { lastCan = await r.json(); render(); }
-  } catch (e) {}
-  setTimeout(pollCan, 200);
-}
+refreshWeather(false);
+setInterval(() => refreshWeather(false), 10 * 60 * 1000);
 
-async function pollObd() {
-  try {
-    const r = await fetch(`http://${location.hostname}:8081/api/obd`, { cache: 'no-store' });
-    if (r.ok) { lastObd = await r.json(); render(); }
-  } catch (e) {}
-  setTimeout(pollObd, 400);
+async function poll() {
+  if (!demoMode) {
+    try {
+      const r = await fetch('/api/data', { cache: 'no-store' });
+      if (r.ok) applyTelemetry(await r.json());
+    } catch (e) {}
+  }
+  setTimeout(poll, 120);
 }
-pollCan();
-pollObd();
+poll();
 </script>
 </body>
 </html>

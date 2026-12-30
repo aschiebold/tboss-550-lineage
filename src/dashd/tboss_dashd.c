@@ -34,7 +34,9 @@ static i64 sc7(u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, u64 n) {
 #define SOCK_STREAM 1
 #define SOL_SOCKET  1
 #define SO_REUSEADDR 2
+#define O_WRONLY    1
 #define O_RDWR      2
+#define O_CREAT     0100
 #define O_NOCTTY    0400
 #define O_NONBLOCK  04000
 #define TCGETS      0x5401
@@ -66,7 +68,7 @@ static char g_port[24];
 static u32 g_baud = 0;
 static u8 g_ring[256];
 static u32 g_ring_len = 0;
-static u8 g_html[16384];
+static u8 g_html[65536];
 static i64 g_html_len = 0;
 static char g_out[8192];
 
@@ -140,11 +142,11 @@ static void launch_camera(void) {
 }
 
 static void launch_reverse_camera(void) {
-    run_sh("(am start -n com.ts.zkcamera/.CameraActivity -a com.ts.zkcamera.START_BACKCAR; sleep 0.3; am broadcast -a com.ts.zkcamera.START_BACKCAR) >/dev/null 2>&1 &");
+    run_sh("am start -n com.ts.zkcamera/.CameraActivity --ei isFullScreen 1 >/dev/null 2>&1 &");
 }
 
 static void close_camera(void) {
-    run_sh("(am broadcast -a com.ts.zkcamera.STOP_BACKCAR; am force-stop com.ts.zkcamera) >/dev/null 2>&1 &");
+    run_sh("am broadcast -a com.ts.zkcamera.STOP_BACKCAR >/dev/null 2>&1 &");
 }
 
 static int g_rev_cam_open = 0;
@@ -261,6 +263,11 @@ static void handle_client(i32 cfd) {
         for (int i = 0; i < bp; i++) g_out[p++] = body[i];
         SC(SYS_write, cfd, g_out, (u64)p, 0, 0, 0);
     } else {
+        i32 hfd = (i32)SC(SYS_openat, -100, "/data/adb/dash/index.html", 0, 0, 0, 0);
+        if (hfd >= 0) {
+            g_html_len = SC(SYS_read, hfd, g_html, sizeof(g_html), 0, 0, 0);
+            SC(SYS_close, hfd, 0,0,0,0,0);
+        }
         int p = 0;
         p = append_str(g_out, p, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\nContent-Length: ");
         p = append_u64(g_out, p, (u64)g_html_len);
@@ -346,14 +353,21 @@ static void poll_bezel_keys(i32 tfd, i32 kfd) {
 void c_main(u64 *sp) {
     u64 argc = sp[0];
     g_envp = (char**)&sp[1 + argc + 1];
-    // Tell ARM2 RTOS to release ISP/camera/CMDQ hardware to Linux
-    i32 bfd = (i32)SC(SYS_openat, -100, "/dev/backcardrv", O_RDWR, 0, 0, 0);
-    if (bfd >= 0) {
-        u32 st = 0;
-        SC(SYS_ioctl, bfd, 0x80044d06UL, 0, 0, 0, 0); // sendReadyToArm2
-        SC(SYS_ioctl, bfd, 0x80044d15UL, 0, 0, 0, 0); // IOCTL_BC_FORCE_STOP_ARM2
-        SC(SYS_ioctl, bfd, 0x80044d01UL, &st, 0, 0, 0); // waitArm2Exit
-        SC(SYS_close, bfd, 0, 0, 0, 0, 0);
+    // Tell ARM2 RTOS to release ISP/camera/CMDQ hardware to Linux (strictly once per boot!)
+    i32 mfd = (i32)SC(SYS_openat, -100, "/dev/.arm2_stopped", 0, 0, 0, 0);
+    if (mfd >= 0) {
+        SC(SYS_close, mfd, 0, 0, 0, 0, 0);
+    } else {
+        i32 bfd = (i32)SC(SYS_openat, -100, "/dev/backcardrv", O_RDWR, 0, 0, 0);
+        if (bfd >= 0) {
+            u32 st = 0;
+            SC(SYS_ioctl, bfd, 0x80044d06UL, 0, 0, 0, 0); // sendReadyToArm2
+            SC(SYS_ioctl, bfd, 0x80044d15UL, 0, 0, 0, 0); // IOCTL_BC_FORCE_STOP_ARM2
+            SC(SYS_ioctl, bfd, 0x80044d01UL, &st, 0, 0, 0); // waitArm2Exit
+            SC(SYS_close, bfd, 0, 0, 0, 0, 0);
+        }
+        i32 cfd = (i32)SC(SYS_openat, -100, "/dev/.arm2_stopped", O_WRONLY | O_CREAT, 0644, 0, 0);
+        if (cfd >= 0) SC(SYS_close, cfd, 0, 0, 0, 0, 0);
     }
 
     // Load HTML file

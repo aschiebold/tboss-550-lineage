@@ -60,7 +60,7 @@ CSUM = (~(0x09 + 0x11 + d[0] + d[1] + ... + d[16])) & 0xFF
 | Byte | Name | Encoding / Formula | Notes (Observed on T-Boss 550) |
 |---:|---|---|---|
 | `d[0]` | `Dw` (Gear) | ASCII: `72='H'`, `76='L'`, `78='N'`, `80='P'`, `82='R'`, `0`=none | Shifter order: `R - N - H - L` (separate mechanical Park handle) |
-| `d[1]` | `DriveMode` | Low nibble `d[1] & 0x0F` = Front; High nibble `d[1] >> 4` = Rear | Observed values: `0x0F`, `0x50`, `0x55`, `0x5F`, `0xFF` (ECU off) |
+| `d[1]` | `DriveMode` | Low nibble `d[1] & 0x0F` = Front (`F`=off, `0`=open, `5`=locked); High nibble `d[1] >> 4` = Rear (`0`=open, `5`=locked) | `0x0F`=2WD, `0x5F`=2WD Lock, `0x50`=4WD, `0x55`=4WD Lock, `0xFF`=ECU off |
 | `d[2]` | `WarnLed` | `64` (`0x40`) = Fault / Check Engine LED ON | `0` when healthy |
 | `d[3..5]` | `SPN` / `FMI` | `SPN = d[3] \| (d[4] << 8) \| ((d[5] >> 5) << 16)` (19-bit)<br>`FMI = d[5] & 0x1F` (5-bit) | J1939 diagnostic trouble code |
 | `d[6]` | `WaterTemp` | Unsigned °C (`°F = °C * 1.8 + 32`) | Redline warning at `>= 116 °C` (`241 °F`); normal operating ~`82 °C` |
